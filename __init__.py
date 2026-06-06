@@ -9,6 +9,7 @@ Agrège les fichiers média de chaque `node.media_mount` (via ssh), lit les side
 (écrits par le recorder), enrichit le `project` côté orchestrateur (container→projet), et
 expose une page Médias → Gestionnaire de Médias. Bins virtuels + transfert inter-nœud : phases 2b/2c.
 """
+import json
 import logging
 import os
 import posixpath
@@ -75,6 +76,70 @@ def _node_sidecars(host, mount):
     return sidecars
 
 
+_FFPROBE_ARGS = ("-v error -select_streams v:0 -show_entries "
+                 "stream=width,height,r_frame_rate,codec_name -show_entries "
+                 "format=duration:format_tags=timecode -of json")
+
+
+def _ffprobe_node(node, rel, state):
+    """Repli métadonnées (format/durée/TC) pour les fichiers SANS sidecar. Deux voies, dans l'ordre :
+    1) ffprobe directement sur l'hôte (ssh), 2) ffprobe via un conteneur JETABLE de l'image média
+    (docker run --entrypoint ffprobe) — l'hôte exécutant déjà du Docker, ffprobe n'a pas besoin
+    d'être installé sur l'hôte. `state` mémorise les indispos + un budget d'appels."""
+    if state.get("count", 0) >= state.get("max", 120):
+        return {}
+    state["count"] = state.get("count", 0) + 1
+    from app.template_recreate import ssh_run
+    host = node["host"]
+    mount = _mount(node).rstrip("/")
+    out = None
+    # 1) ffprobe hôte
+    if not state.get("noffprobe_host"):
+        rc, o, err = ssh_run(host, "ffprobe %s %s" % (_FFPROBE_ARGS, shlex.quote(mount + "/" + rel)), timeout=15)
+        if rc == 0 and o:
+            out = o
+        elif rc == 127 or "not found" in (err or "").lower() or "introuvable" in (err or "").lower():
+            state["noffprobe_host"] = True
+    # 2) ffprobe via conteneur de l'image média
+    if out is None and not state.get("nodocker"):
+        image = (node.get("media_image") or "").strip() or "bobi-media:0.1"
+        dcmd = ("docker run --rm --entrypoint ffprobe -v %s:/m %s %s %s"
+                % (shlex.quote(mount), shlex.quote(image), _FFPROBE_ARGS, shlex.quote("/m/" + rel)))
+        rc, o, err = ssh_run(host, dcmd, timeout=30)
+        if rc == 0 and o:
+            out = o
+        elif "Unable to find image" in (o or "") + (err or "") or "command not found" in (err or "").lower():
+            state["nodocker"] = True          # image média absente / docker indispo → on arrête
+    if not out:
+        return {}
+    try:
+        info = json.loads(out)
+    except Exception:
+        return {}
+    st = (info.get("streams") or [None] or [None])[0] or {}
+    fmt = info.get("format") or {}
+    meta = {}
+    try:
+        meta["duration"] = float(fmt.get("duration") or 0) or None
+    except (TypeError, ValueError):
+        meta["duration"] = None
+    fps = None
+    rfr = st.get("r_frame_rate") or ""
+    if "/" in rfr:
+        a, b = rfr.split("/", 1)
+        try:
+            fps = round(float(a) / float(b)) if float(b) else None
+        except (TypeError, ValueError, ZeroDivisionError):
+            fps = None
+    if st.get("width") and st.get("height"):
+        meta["format"] = {"width": st.get("width"), "height": st.get("height"),
+                          "fps": fps, "codec": st.get("codec_name")}
+    tc = (fmt.get("tags") or {}).get("timecode")
+    if tc:
+        meta["timecode"] = {"present": "true", "start": tc, "source": "file"}
+    return meta
+
+
 def _hostname_project_map():
     """hostname de container → nom de projet (pour enrichir le média par son créateur)."""
     from app.database import db_get_containers, db_get_project
@@ -103,6 +168,7 @@ def _node_assets(node, proj_map):
            % shlex.quote(mount))
     rc, out, _ = ssh_run(host, cmd, timeout=30)
     sidecars = _node_sidecars(host, mount)
+    probe_state = {"count": 0, "max": 120}
     assets = []
     for line in (out or "").splitlines():
         try:
@@ -111,7 +177,13 @@ def _node_assets(node, proj_map):
             continue
         if os.path.splitext(rel)[1].lower() not in _MEDIA_EXTS:
             continue
-        meta = sidecars.get(rel + ".xml", {})
+        meta = sidecars.get(rel + ".xml")
+        src = "sidecar" if meta else None
+        if not meta:
+            # Pas de sidecar → repli ffprobe (format/durée/TC). container/projet restent inconnus.
+            meta = _ffprobe_node(node, rel, probe_state)
+            src = "ffprobe" if meta else None
+        meta = meta or {}
         project = proj_map.get(meta.get("container")) if meta.get("container") else None
         assets.append({
             "node_id": node["id"], "node": node["name"],
@@ -125,6 +197,7 @@ def _node_assets(node, proj_map):
             "format": meta.get("format"),
             "timecode": meta.get("timecode"),
             "has_meta": bool(meta),
+            "meta_source": src,
         })
     return assets
 
