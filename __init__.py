@@ -140,6 +140,42 @@ def _ffprobe_node(node, rel, state):
     return meta
 
 
+def _write_node_sidecar(node, rel, meta):
+    """Écrit un sidecar `<rel>.xml` sur l'hôte du nœud (via ssh) à partir de `meta` (ffprobe),
+    UNIQUEMENT s'il est absent. Idempotent, best-effort. Même schéma <media> que le recorder,
+    + <origin>imported</origin> pour marquer un fichier déposé (sans provenance recorder)."""
+    import xml.sax.saxutils as _sx
+    from app.template_recreate import ssh_run
+    host = node["host"]
+    full = _mount(node).rstrip("/") + "/" + rel
+    esc = _sx.escape
+    fmt = meta.get("format") or {}
+    tc = meta.get("timecode") or {}
+    dur = meta.get("duration")
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>', "<media>",
+             "  <file>%s</file>" % esc(os.path.basename(rel)),
+             "  <origin>imported</origin>"]
+    if meta.get("created_at"):
+        lines.append("  <created_at>%s</created_at>" % esc(str(meta["created_at"])))
+    if dur is not None:
+        lines.append("  <duration>%.1f</duration>" % float(dur))
+    if fmt.get("width"):
+        lines.append('  <format width="%s" height="%s" fps="%s" codec="%s"/>'
+                     % (esc(str(fmt.get("width") or "")), esc(str(fmt.get("height") or "")),
+                        esc(str(fmt.get("fps") or "")), esc(str(fmt.get("codec") or ""))))
+    if tc.get("start"):
+        lines.append('  <timecode source="%s" present="true" start="%s"/>'
+                     % (esc(str(tc.get("source") or "file")), esc(str(tc.get("start")))))
+    lines.append("</media>\n")
+    xml = "\n".join(lines)
+    # N'écrit que si absent (idempotent) : test -e || cat > …
+    remote = "test -e %s.xml || cat > %s.xml" % (shlex.quote(full), shlex.quote(full))
+    try:
+        ssh_run(host, remote, input_data=xml, timeout=20)
+    except Exception as e:
+        log.warning("media_manager: écriture sidecar %s échouée : %s", rel, e)
+
+
 def _hostname_project_map():
     """hostname de container → nom de projet (pour enrichir le média par son créateur)."""
     from app.database import db_get_containers, db_get_project
@@ -186,13 +222,22 @@ def _node_assets(node, proj_map):
         else:
             if sidecars is None:
                 sidecars = _node_sidecars(host, mount)
-            meta = sidecars.get(rel + ".xml")
-            src = "sidecar" if meta else None
-            if not meta:
-                # Pas de sidecar → repli ffprobe (format/durée/TC). container/projet inconnus.
+            sc = sidecars.get(rel + ".xml")
+            if sc:
+                # Sidecar présent = source de vérité. recorder (container/profile) vs importé.
+                meta = sc
+                src = "imported" if not (sc.get("container") or sc.get("profile")) else "recorder"
+            else:
+                # Pas de sidecar → ffprobe puis ÉCRITURE d'un sidecar (le fichier devient la vérité).
                 meta = _ffprobe_node(node, rel, probe_state)
-                src = "ffprobe" if meta else None
-            meta = meta or {}
+                if meta:
+                    meta.setdefault("created_at",
+                                    __import__("datetime").datetime.fromtimestamp(mt_i).isoformat(timespec="seconds"))
+                    _write_node_sidecar(node, rel, meta)
+                    src = "imported"
+                else:
+                    src = None
+                meta = meta or {}
             new_rows.append((node["id"], rel, mt_i, size_i, src, meta))
         project = proj_map.get(meta.get("container")) if meta.get("container") else None
         assets.append({
@@ -379,6 +424,17 @@ def register_routes(bp):
             db.execute("DELETE FROM media_bin_items WHERE bin_id=?", (bin_id,))
             db.execute("DELETE FROM media_bins WHERE id=?", (bin_id,))
             db.commit()
+        return jsonify({"ok": True})
+
+    @bp.route("/api/media-manager/reindex", methods=["POST"])
+    @require_perm("media.manage")
+    def media_reindex():
+        from app.database import get_db
+        _ensure_tables()
+        with get_db() as db:
+            db.execute("DELETE FROM media_asset_cache")
+            db.commit()
+        # Le prochain /assets rebâtit l'index depuis les sidecars (source de vérité).
         return jsonify({"ok": True})
 
     @bp.route("/api/media-manager/transfer", methods=["POST"])
