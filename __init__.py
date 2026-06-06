@@ -241,7 +241,7 @@ def _node_assets(node, proj_map):
             new_rows.append((node["id"], rel, mt_i, size_i, src, meta))
         project = proj_map.get(meta.get("container")) if meta.get("container") else None
         assets.append({
-            "node_id": node["id"], "node": node["name"],
+            "node_id": node["id"], "node": node["name"], "kind": "clip",
             "path": rel, "name": os.path.basename(rel),
             "size": size_i, "mtime": mt_i,
             "project": project,
@@ -256,6 +256,60 @@ def _node_assets(node, proj_map):
         })
     _cache_store(new_rows)
     return assets
+
+
+def _node_playlists(node):
+    """Playlists d'un nœud : `<mount>/Playlist/*.json` (nom, nb d'items, mtime), via 1 ssh."""
+    from app.template_recreate import ssh_run
+    host = node["host"]
+    mount = _mount(node).rstrip("/")
+    pdir = mount + "/Playlist"
+    cmd = ("find %s -maxdepth 1 -name '*.json' -printf '<<<%%f\\t%%T@>>>\\n' -exec cat {} \\; 2>/dev/null"
+           % shlex.quote(pdir))
+    rc, out, _ = ssh_run(host, cmd, timeout=20)
+    playlists, cur_name, cur_mt, buf = [], None, 0, []
+
+    def _flush():
+        if cur_name is None:
+            return
+        count = 0
+        try:
+            data = json.loads("\n".join(buf) or "{}")
+            items = data.get("items") if isinstance(data, dict) else data
+            count = len(items or [])
+        except Exception:
+            pass
+        nm = cur_name[:-5] if cur_name.lower().endswith(".json") else cur_name
+        playlists.append({
+            "node_id": node["id"], "node": node["name"], "kind": "playlist",
+            "path": "Playlist/" + cur_name, "name": nm,
+            "mtime": int(cur_mt), "items": count, "has_meta": True, "meta_source": "playlist"})
+
+    for line in (out or "").splitlines():
+        if line.startswith("<<<") and line.endswith(">>>"):
+            _flush()
+            inner = line[3:-3]
+            cur_name, _, mt = inner.partition("\t")
+            try: cur_mt = float(mt or 0)
+            except ValueError: cur_mt = 0
+            buf = []
+        elif cur_name is not None:
+            buf.append(line)
+    _flush()
+    return playlists
+
+
+def _all_playlists():
+    from app.database import db_get_nodes
+    out = []
+    for n in db_get_nodes():
+        if not n.get("host"):
+            continue
+        try:
+            out += _node_playlists(n)
+        except Exception as e:
+            log.warning("media_manager: playlists nœud %s : %s", n.get("name"), e)
+    return out
 
 
 def _all_assets():
@@ -286,6 +340,13 @@ def _ensure_tables():
         db.execute("CREATE TABLE IF NOT EXISTS media_asset_cache ("
                    "node_id INTEGER NOT NULL, path TEXT NOT NULL, mtime INTEGER, size INTEGER, "
                    "source TEXT, meta_json TEXT, probed_at TEXT, PRIMARY KEY(node_id, path))")
+        # Migrations idempotentes : bins imbriqués (parent_id) + type d'item (clip|playlist).
+        bcols = [r[1] for r in db.execute("PRAGMA table_info(media_bins)")]
+        if "parent_id" not in bcols:
+            db.execute("ALTER TABLE media_bins ADD COLUMN parent_id INTEGER")
+        icols = [r[1] for r in db.execute("PRAGMA table_info(media_bin_items)")]
+        if "kind" not in icols:
+            db.execute("ALTER TABLE media_bin_items ADD COLUMN kind TEXT DEFAULT 'clip'")
         db.commit()
 
 
@@ -328,11 +389,30 @@ def _bins_with_items():
         items = [dict(r) for r in db.execute("SELECT * FROM media_bin_items").fetchall()]
     by_bin = {}
     for it in items:
-        by_bin.setdefault(it["bin_id"], []).append({"node_id": it["node_id"], "path": it["path"]})
+        by_bin.setdefault(it["bin_id"], []).append(
+            {"node_id": it["node_id"], "path": it["path"], "kind": it.get("kind") or "clip"})
     for b in bins:
         b["items"] = by_bin.get(b["id"], [])
         b["count"] = len(b["items"])
+        b["parent_id"] = b.get("parent_id")
     return bins
+
+
+def _bin_descendants(bin_id):
+    """Ids du sous-arbre de `bin_id` (inclus). Pour l'anti-cycle et la suppression récursive."""
+    from app.database import get_db
+    children = {}
+    with get_db() as db:
+        for r in db.execute("SELECT id, parent_id FROM media_bins").fetchall():
+            children.setdefault(r["parent_id"], []).append(r["id"])
+    out, stack = set(), [bin_id]
+    while stack:
+        x = stack.pop()
+        if x in out:
+            continue
+        out.add(x)
+        stack += children.get(x, [])
+    return out
 
 
 # ─── Transfert inter-nœud (stream src→dest VIA l'orchestrateur) ───────────────
@@ -389,15 +469,16 @@ def register_routes(bp):
         nodes = [{"id": n["id"], "name": n["name"]}
                  for n in db_get_nodes() if n.get("host")]
         assets = _all_assets()
+        playlists = _all_playlists()
         bins = _bins_with_items()
-        # Appartenance aux bins par asset (clé node_id|path).
+        # Appartenance aux bins par item (clé node_id|path, clips ET playlists).
         membership = {}
         for b in bins:
             for it in b["items"]:
                 membership.setdefault("%s|%s" % (it["node_id"], it["path"]), []).append(b["id"])
-        for a in assets:
+        for a in assets + playlists:
             a["bins"] = membership.get("%s|%s" % (a["node_id"], a["path"]), [])
-        return jsonify({"assets": assets, "nodes": nodes, "bins": bins})
+        return jsonify({"assets": assets, "playlists": playlists, "nodes": nodes, "bins": bins})
 
     @bp.route("/api/media-manager/bins", methods=["POST"])
     @require_perm("media.manage")
@@ -405,24 +486,55 @@ def register_routes(bp):
         import datetime
         from flask import request
         from app.database import get_db
-        name = ((request.json or {}).get("name") or "").strip()
+        d = request.json or {}
+        name = (d.get("name") or "").strip()
         if not name:
             return jsonify({"error": "nom requis"}), 400
+        parent_id = d.get("parent_id")
         _ensure_tables()
         with get_db() as db:
-            cur = db.execute("INSERT INTO media_bins (name, created_at) VALUES (?, ?)",
-                             (name, datetime.datetime.now().isoformat(timespec="seconds")))
+            cur = db.execute("INSERT INTO media_bins (name, parent_id, created_at) VALUES (?, ?, ?)",
+                             (name, parent_id, datetime.datetime.now().isoformat(timespec="seconds")))
             db.commit()
             return jsonify({"ok": True, "id": cur.lastrowid})
+
+    @bp.route("/api/media-manager/bins/<int:bin_id>", methods=["PATCH"])
+    @require_perm("media.manage")
+    def media_bin_patch(bin_id):
+        from flask import request
+        from app.database import get_db
+        d = request.json or {}
+        _ensure_tables()
+        sets, args = [], []
+        if "name" in d:
+            nm = (d.get("name") or "").strip()
+            if not nm:
+                return jsonify({"error": "nom vide"}), 400
+            sets.append("name=?"); args.append(nm)
+        if "parent_id" in d:
+            pid = d.get("parent_id")
+            if pid is not None:
+                if pid == bin_id or pid in _bin_descendants(bin_id):
+                    return jsonify({"error": "déplacement invalide (cycle)"}), 400
+            sets.append("parent_id=?"); args.append(pid)
+        if not sets:
+            return jsonify({"ok": True})
+        args.append(bin_id)
+        with get_db() as db:
+            db.execute("UPDATE media_bins SET %s WHERE id=?" % ", ".join(sets), args)
+            db.commit()
+        return jsonify({"ok": True})
 
     @bp.route("/api/media-manager/bins/<int:bin_id>", methods=["DELETE"])
     @require_perm("media.manage")
     def media_bin_delete(bin_id):
         from app.database import get_db
         _ensure_tables()
+        ids = list(_bin_descendants(bin_id))      # sous-arbre complet
+        ph = ",".join("?" * len(ids))
         with get_db() as db:
-            db.execute("DELETE FROM media_bin_items WHERE bin_id=?", (bin_id,))
-            db.execute("DELETE FROM media_bins WHERE id=?", (bin_id,))
+            db.execute("DELETE FROM media_bin_items WHERE bin_id IN (%s)" % ph, ids)
+            db.execute("DELETE FROM media_bins WHERE id IN (%s)" % ph, ids)
             db.commit()
         return jsonify({"ok": True})
 
@@ -479,8 +591,71 @@ def register_routes(bp):
                 db.execute("DELETE FROM media_bin_items WHERE bin_id=? AND node_id=? AND path=?",
                            (bin_id, node_id, path))
             else:
-                db.execute("INSERT OR IGNORE INTO media_bin_items (bin_id, node_id, path, added_at) "
-                           "VALUES (?, ?, ?, ?)",
-                           (bin_id, node_id, path, datetime.datetime.now().isoformat(timespec="seconds")))
+                kind = d.get("kind") or "clip"
+                db.execute("INSERT OR IGNORE INTO media_bin_items (bin_id, node_id, path, kind, added_at) "
+                           "VALUES (?, ?, ?, ?, ?)",
+                           (bin_id, node_id, path, kind, datetime.datetime.now().isoformat(timespec="seconds")))
             db.commit()
         return jsonify({"ok": True})
+
+    @bp.route("/api/media-manager/rename", methods=["POST"])
+    @require_perm("media.manage")
+    def media_rename():
+        from flask import request
+        d = request.json or {}
+        node = {n["id"]: n for n in db_get_nodes()}.get(d.get("node_id"))
+        path = (d.get("path") or "").strip()
+        new_name = os.path.basename((d.get("new_name") or "").strip())
+        if not node or not node.get("host") or not path or not new_name or "/" in (d.get("new_name") or ""):
+            return jsonify({"error": "paramètres invalides"}), 400
+        mount = _mount(node).rstrip("/")
+        old_abs = mount + "/" + path
+        new_rel = (("/".join(path.split("/")[:-1]) + "/") if "/" in path else "") + new_name
+        new_abs = mount + "/" + new_rel
+        from app.template_recreate import ssh_run
+        rc, out, err = ssh_run(node["host"], "mv -n %s %s" % (shlex.quote(old_abs), shlex.quote(new_abs)), timeout=20)
+        if rc != 0:
+            return jsonify({"error": "renommage échoué : %s" % (err or out)[:200]}), 500
+        # Renomme aussi le sidecar (best-effort) + invalide le cache de l'ancien chemin.
+        ssh_run(node["host"], "mv -n %s.xml %s.xml 2>/dev/null || true" % (shlex.quote(old_abs), shlex.quote(new_abs)), timeout=15)
+        from app.database import get_db
+        _ensure_tables()
+        with get_db() as db:
+            db.execute("DELETE FROM media_asset_cache WHERE node_id=? AND path=?", (node["id"], path))
+            db.execute("UPDATE media_bin_items SET path=? WHERE node_id=? AND path=?", (new_rel, node["id"], path))
+            db.commit()
+        return jsonify({"ok": True, "path": new_rel})
+
+    @bp.route("/api/media-manager/props", methods=["GET"])
+    @require_perm("media.manage")
+    def media_props():
+        from flask import request
+        from app.template_recreate import ssh_run
+        node = {n["id"]: n for n in db_get_nodes()}.get(request.args.get("node_id", type=int))
+        path = (request.args.get("path") or "").strip()
+        if not node or not node.get("host") or not path:
+            return jsonify({"error": "paramètres invalides"}), 400
+        mount = _mount(node).rstrip("/")
+        full = mount + "/" + path
+        # Sidecar brut + parsé.
+        rc, xml_raw, _ = ssh_run(node["host"], "cat %s.xml 2>/dev/null" % shlex.quote(full), timeout=15)
+        sidecar = _parse_sidecar(xml_raw) if xml_raw else {}
+        # Technique ffprobe (best-effort, ne dépend pas du sidecar).
+        probe = _ffprobe_node(node, path, {"count": 0, "max": 1})
+        # Présence par nœud : mêmes nom+taille ailleurs.
+        name = os.path.basename(path)
+        rc, out, _ = ssh_run(node["host"], "stat -c %%s %s 2>/dev/null" % shlex.quote(full), timeout=10)
+        try: size = int((out or "0").strip())
+        except ValueError: size = 0
+        presence = []
+        for n in db_get_nodes():
+            if not n.get("host"):
+                continue
+            m2 = _mount(n).rstrip("/")
+            rc2, o2, _ = ssh_run(n["host"], "find %s -name %s -printf '%%s\\n' 2>/dev/null | head -1"
+                                 % (shlex.quote(m2), shlex.quote(name)), timeout=15)
+            if (o2 or "").strip():
+                presence.append({"node_id": n["id"], "node": n["name"],
+                                 "same_size": int((o2 or "0").strip() or 0) == size})
+        return jsonify({"node": node["name"], "path": path, "name": name, "size": size,
+                        "xml": xml_raw or "", "sidecar": sidecar, "probe": probe, "presence": presence})
