@@ -167,8 +167,10 @@ def _node_assets(node, proj_map):
     cmd = ("find %s -type f -not -name '*.xml' -printf '%%P\\t%%s\\t%%T@\\n' 2>/dev/null"
            % shlex.quote(mount))
     rc, out, _ = ssh_run(host, cmd, timeout=30)
-    sidecars = _node_sidecars(host, mount)
+    cache = _cache_load(node["id"])
     probe_state = {"count": 0, "max": 120}
+    sidecars = None     # chargé paresseusement (1 ssh) seulement si un fichier en a besoin
+    new_rows = []
     assets = []
     for line in (out or "").splitlines():
         try:
@@ -177,18 +179,26 @@ def _node_assets(node, proj_map):
             continue
         if os.path.splitext(rel)[1].lower() not in _MEDIA_EXTS:
             continue
-        meta = sidecars.get(rel + ".xml")
-        src = "sidecar" if meta else None
-        if not meta:
-            # Pas de sidecar → repli ffprobe (format/durée/TC). container/projet restent inconnus.
-            meta = _ffprobe_node(node, rel, probe_state)
-            src = "ffprobe" if meta else None
-        meta = meta or {}
+        size_i = int(size or 0); mt_i = int(float(mt or 0))
+        cached = cache.get(rel)
+        if cached and cached[0] == mt_i and cached[1] == size_i:
+            src, meta = cached[2], cached[3]     # cache valide (fichier inchangé)
+        else:
+            if sidecars is None:
+                sidecars = _node_sidecars(host, mount)
+            meta = sidecars.get(rel + ".xml")
+            src = "sidecar" if meta else None
+            if not meta:
+                # Pas de sidecar → repli ffprobe (format/durée/TC). container/projet inconnus.
+                meta = _ffprobe_node(node, rel, probe_state)
+                src = "ffprobe" if meta else None
+            meta = meta or {}
+            new_rows.append((node["id"], rel, mt_i, size_i, src, meta))
         project = proj_map.get(meta.get("container")) if meta.get("container") else None
         assets.append({
             "node_id": node["id"], "node": node["name"],
             "path": rel, "name": os.path.basename(rel),
-            "size": int(size or 0), "mtime": int(float(mt or 0)),
+            "size": size_i, "mtime": mt_i,
             "project": project,
             "container": meta.get("container"),
             "created_at": meta.get("created_at"),
@@ -199,6 +209,7 @@ def _node_assets(node, proj_map):
             "has_meta": bool(meta),
             "meta_source": src,
         })
+    _cache_store(new_rows)
     return assets
 
 
@@ -225,6 +236,42 @@ def _ensure_tables():
         db.execute("CREATE TABLE IF NOT EXISTS media_bin_items ("
                    "bin_id INTEGER NOT NULL, node_id INTEGER NOT NULL, path TEXT NOT NULL, "
                    "added_at TEXT, UNIQUE(bin_id, node_id, path))")
+        # Cache des métadonnées (sidecar OU ffprobe) keyé sur (nœud, chemin) + invalidé par
+        # (mtime, size) : ffprobe ne tourne qu'UNE fois par fichier tant qu'il ne change pas.
+        db.execute("CREATE TABLE IF NOT EXISTS media_asset_cache ("
+                   "node_id INTEGER NOT NULL, path TEXT NOT NULL, mtime INTEGER, size INTEGER, "
+                   "source TEXT, meta_json TEXT, probed_at TEXT, PRIMARY KEY(node_id, path))")
+        db.commit()
+
+
+def _cache_load(node_id):
+    """{path: (mtime, size, source, meta_dict)} pour un nœud."""
+    from app.database import get_db
+    _ensure_tables()
+    out = {}
+    with get_db() as db:
+        for r in db.execute("SELECT path, mtime, size, source, meta_json FROM media_asset_cache "
+                            "WHERE node_id=?", (node_id,)).fetchall():
+            try:
+                meta = json.loads(r["meta_json"] or "{}")
+            except Exception:
+                meta = {}
+            out[r["path"]] = (r["mtime"], r["size"], r["source"], meta)
+    return out
+
+
+def _cache_store(rows):
+    """rows = [(node_id, path, mtime, size, source, meta_dict)]. Upsert groupé."""
+    if not rows:
+        return
+    import datetime
+    from app.database import get_db
+    now = datetime.datetime.now().isoformat(timespec="seconds")
+    with get_db() as db:
+        db.executemany(
+            "INSERT OR REPLACE INTO media_asset_cache "
+            "(node_id, path, mtime, size, source, meta_json, probed_at) VALUES (?,?,?,?,?,?,?)",
+            [(nid, p, mt, sz, src, json.dumps(meta), now) for (nid, p, mt, sz, src, meta) in rows])
         db.commit()
 
 
