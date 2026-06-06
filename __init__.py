@@ -133,6 +133,33 @@ def _all_assets():
     return out
 
 
+# ─── Bins virtuels (rangement sans toucher l'arborescence) ────────────────────
+def _ensure_tables():
+    from app.database import get_db
+    with get_db() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS media_bins ("
+                   "id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, created_at TEXT)")
+        db.execute("CREATE TABLE IF NOT EXISTS media_bin_items ("
+                   "bin_id INTEGER NOT NULL, node_id INTEGER NOT NULL, path TEXT NOT NULL, "
+                   "added_at TEXT, UNIQUE(bin_id, node_id, path))")
+        db.commit()
+
+
+def _bins_with_items():
+    from app.database import get_db
+    _ensure_tables()
+    with get_db() as db:
+        bins = [dict(r) for r in db.execute("SELECT * FROM media_bins ORDER BY name").fetchall()]
+        items = [dict(r) for r in db.execute("SELECT * FROM media_bin_items").fetchall()]
+    by_bin = {}
+    for it in items:
+        by_bin.setdefault(it["bin_id"], []).append({"node_id": it["node_id"], "path": it["path"]})
+    for b in bins:
+        b["items"] = by_bin.get(b["id"], [])
+        b["count"] = len(b["items"])
+    return bins
+
+
 # ─── Routes ───────────────────────────────────────────────────────────────────
 def register_routes(bp):
     from flask import jsonify, render_template
@@ -149,4 +176,62 @@ def register_routes(bp):
     def media_manager_assets():
         nodes = [{"id": n["id"], "name": n["name"]}
                  for n in db_get_nodes() if n.get("media_mount") and n.get("host")]
-        return jsonify({"assets": _all_assets(), "nodes": nodes})
+        assets = _all_assets()
+        bins = _bins_with_items()
+        # Appartenance aux bins par asset (clé node_id|path).
+        membership = {}
+        for b in bins:
+            for it in b["items"]:
+                membership.setdefault("%s|%s" % (it["node_id"], it["path"]), []).append(b["id"])
+        for a in assets:
+            a["bins"] = membership.get("%s|%s" % (a["node_id"], a["path"]), [])
+        return jsonify({"assets": assets, "nodes": nodes, "bins": bins})
+
+    @bp.route("/api/media-manager/bins", methods=["POST"])
+    @require_perm("media.manage")
+    def media_bin_create():
+        import datetime
+        from flask import request
+        from app.database import get_db
+        name = ((request.json or {}).get("name") or "").strip()
+        if not name:
+            return jsonify({"error": "nom requis"}), 400
+        _ensure_tables()
+        with get_db() as db:
+            cur = db.execute("INSERT INTO media_bins (name, created_at) VALUES (?, ?)",
+                             (name, datetime.datetime.now().isoformat(timespec="seconds")))
+            db.commit()
+            return jsonify({"ok": True, "id": cur.lastrowid})
+
+    @bp.route("/api/media-manager/bins/<int:bin_id>", methods=["DELETE"])
+    @require_perm("media.manage")
+    def media_bin_delete(bin_id):
+        from app.database import get_db
+        _ensure_tables()
+        with get_db() as db:
+            db.execute("DELETE FROM media_bin_items WHERE bin_id=?", (bin_id,))
+            db.execute("DELETE FROM media_bins WHERE id=?", (bin_id,))
+            db.commit()
+        return jsonify({"ok": True})
+
+    @bp.route("/api/media-manager/bins/<int:bin_id>/items", methods=["POST", "DELETE"])
+    @require_perm("media.manage")
+    def media_bin_items(bin_id):
+        import datetime
+        from flask import request
+        from app.database import get_db
+        d = request.json or {}
+        node_id, path = d.get("node_id"), (d.get("path") or "").strip()
+        if node_id is None or not path:
+            return jsonify({"error": "node_id et path requis"}), 400
+        _ensure_tables()
+        with get_db() as db:
+            if request.method == "DELETE":
+                db.execute("DELETE FROM media_bin_items WHERE bin_id=? AND node_id=? AND path=?",
+                           (bin_id, node_id, path))
+            else:
+                db.execute("INSERT OR IGNORE INTO media_bin_items (bin_id, node_id, path, added_at) "
+                           "VALUES (?, ?, ?, ?)",
+                           (bin_id, node_id, path, datetime.datetime.now().isoformat(timespec="seconds")))
+            db.commit()
+        return jsonify({"ok": True})
