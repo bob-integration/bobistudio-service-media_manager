@@ -27,6 +27,18 @@ _MEDIA_EXTS = (".mp4", ".mkv", ".mov", ".avi", ".ts", ".m4v", ".wav", ".mxf", ".
 # de media_mount explicite — sinon les médias déposés au défaut /srv/mxl-media seraient invisibles.
 _DEFAULT_MEDIA = "/srv/mxl-media"
 
+# Presets de transcodage proposés au clic droit (sous-ensemble curé des VIDEO_PRESETS du
+# plugin transcoder ; les clés doivent rester synchrones avec plugins/transcoder/script.py).
+_TRANSCODE_PRESETS = [
+    {"key": "h264_proxy", "label": "H.264 Proxy"},
+    {"key": "h264_standard", "label": "H.264 Standard"},
+    {"key": "h264_hq", "label": "H.264 HQ"},
+    {"key": "h265_standard", "label": "H.265"},
+    {"key": "prores_hq", "label": "ProRes HQ"},
+    {"key": "dnxhd_hq", "label": "DNxHD HQ"},
+    {"key": "ffv1", "label": "FFV1"},
+]
+
 
 def _mount(node):
     return (node.get("media_mount") or "").strip() or _DEFAULT_MEDIA
@@ -943,3 +955,44 @@ def register_routes(bp):
                          "info" if ok else "error")
         threading.Thread(target=_run, daemon=True).start()
         return jsonify({"ok": True})
+
+    # ── Transcodage (Phase C) : soumettre un clip au transcodeur de son nœud ──
+    @bp.route("/api/media-manager/transcoders", methods=["GET"])
+    @require_perm("media.manage")
+    def media_transcoders():
+        import json as _j
+        from app.database import db_get_containers
+        out = []
+        for c in db_get_containers():
+            try:
+                dc = _j.loads(c.get("deploy_config") or "{}")
+            except Exception:
+                dc = {}
+            if dc.get("type") == "transcoder" and (c.get("status") == "running"):
+                out.append({"vmid": c["vmid"], "hostname": c.get("hostname"), "node_id": c.get("node_id")})
+        return jsonify({"transcoders": out, "presets": _TRANSCODE_PRESETS})
+
+    @bp.route("/api/media-manager/transcode", methods=["POST"])
+    @require_perm("media.manage")
+    def media_transcode():
+        import requests
+        from flask import request
+        from app.proxmox import get_container_ip
+        from app.database import db_add_alert
+        d = request.json or {}
+        vmid = d.get("transcoder_vmid"); path = (d.get("path") or "").strip(); preset = d.get("preset")
+        if not (vmid and path and preset):
+            return jsonify({"error": "transcoder_vmid, path et preset requis"}), 400
+        ip = get_container_ip(vmid)
+        if not ip:
+            return jsonify({"error": "transcodeur injoignable (IP)"}), 502
+        try:
+            r = requests.post("http://%s:8082/submit" % ip,
+                              json={"type": "video", "input": path, "params": {"preset": preset}},
+                              timeout=10)
+            ok = r.status_code < 300
+        except Exception as e:
+            return jsonify({"error": "soumission échouée : %s" % e}), 502
+        db_add_alert("Transcodage soumis (%s, %s) → transcodeur #%s" % (os.path.basename(path), preset, vmid),
+                     "info" if ok else "error")
+        return jsonify({"ok": ok}), (200 if ok else 502)

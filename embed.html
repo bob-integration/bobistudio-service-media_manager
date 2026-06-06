@@ -51,7 +51,7 @@
 <script>
 (function () {
   if (window._mmInit) return; window._mmInit = true;
-  let DATA = {assets:[], playlists:[], nodes:[], bins:[], shares:[]};
+  let DATA = {assets:[], playlists:[], nodes:[], bins:[], shares:[], transcoders:[], presets:[]};
   let VIEW = {cat:'clips', node_id:null, bin_id:null, share_id:null, ext_path:''};   // sélection sidebar
   let SEL = new Set(), SORT = {key:'mtime', dir:-1}, EXP = {clips:true, playlists:false, bins:true};
   const _key = a => a.kind + '|' + a.node_id + '|' + a.path;
@@ -72,6 +72,7 @@
       DATA = await (await fetch('/api/media-manager/assets')).json();
       DATA.assets=DATA.assets||[]; DATA.playlists=DATA.playlists||[]; DATA.nodes=DATA.nodes||[]; DATA.bins=DATA.bins||[];
       try { DATA.shares = (await (await fetch('/api/media-manager/external')).json()).shares || []; } catch(e){ DATA.shares=[]; }
+      try { const t = await (await fetch('/api/media-manager/transcoders')).json(); DATA.transcoders=t.transcoders||[]; DATA.presets=t.presets||[]; } catch(e){ DATA.transcoders=[]; DATA.presets=[]; }
       document.getElementById('mm-xfer-target').innerHTML = DATA.nodes.length ? DATA.nodes.map(n=>`<option value="${n.id}">→ ${_esc(n.name)}</option>`).join('') : '<option value="">(aucun nœud)</option>';
       renderTree(); mmRender();
     } catch(e){ document.getElementById('mm-list').textContent='Erreur de chargement.'; }
@@ -227,10 +228,22 @@
     const tr=e.target.closest('tr[data-k]'); if(!tr) return; e.preventDefault();
     const node_id=parseInt(tr.dataset.node), path=tr.dataset.path, kind=tr.dataset.kind, name=tr.dataset.name;
     const nodesSub = DATA.nodes.filter(n=>n.id!==node_id).map(n=>`<div class="it" onclick="mmCtxCopy(${node_id},'${_esc(path)}','${kind}',${n.id})">→ ${_esc(n.name)}</div>`).join('') || '<div class="it">(aucun autre nœud)</div>';
+    let transHtml='';
+    if(kind==='clip'){
+      const tcs=(DATA.transcoders||[]).filter(t=>t.node_id===node_id);
+      if(tcs.length && (DATA.presets||[]).length){
+        const sub=tcs.map(t=>{ const ps=(DATA.presets||[]).map(p=>`<div class="it" onclick="mmCtxTranscode(${t.vmid},'${_esc(path)}','${p.key}')">${_esc(p.label)}</div>`).join('');
+          return `<div class="it has-sub">${_esc(t.hostname||('#'+t.vmid))} ▸<div class="sub">${ps}</div></div>`; }).join('');
+        transHtml=`<div class="it has-sub">Transcoder vers ▸<div class="sub">${sub}</div></div>`;
+      } else {
+        transHtml=`<div class="it" style="opacity:.5;cursor:default">Transcoder (aucun transcodeur sur ce nœud)</div>`;
+      }
+    }
     ctx.innerHTML =
       `<div class="it" onclick="mmCtxRename(${node_id},'${_esc(path)}','${_esc(name)}')">Renommer…</div>`
       + `<div class="it" onclick="mmCtxProps(${node_id},'${_esc(path)}')">Propriétés…</div>`
       + `<div class="it has-sub">Copier vers ▸<div class="sub">${nodesSub}</div></div>`
+      + transHtml
       + (VIEW.cat==='bins'&&VIEW.bin_id!=null?`<div class="it" onclick="mmCtxAddBin(${node_id},'${_esc(path)}','${kind}')">Ajouter au bin courant</div>`:'');
     ctx.style.left=Math.min(e.clientX, innerWidth-200)+'px'; ctx.style.top=Math.min(e.clientY, innerHeight-160)+'px'; ctx.style.display='block';
   });
@@ -241,6 +254,9 @@
     const r=await fetch('/api/media-manager/transfer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dest_node_id:dest,items:[{node_id,path,kind}]})});
     const j=await r.json().catch(()=>({})); (window.mxlToast||alert)(r.ok?'Copie lancée':(j.error||'échec'), r.ok?'info':'error'); };
   window.mmCtxAddBin = async function(node_id,path,kind){ ctx.style.display='none'; await _api('/api/media-manager/bins/'+VIEW.bin_id+'/items','POST',{node_id,path,kind}); mmLoad(); };
+  window.mmCtxTranscode = async function(vmid,path,preset){ ctx.style.display='none';
+    const r=await fetch('/api/media-manager/transcode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({transcoder_vmid:vmid,path,preset})});
+    const j=await r.json().catch(()=>({})); (window.mxlToast||alert)(r.ok&&j.ok?'Transcodage soumis':(j.error||'échec'), (r.ok&&j.ok)?'info':'error'); };
   window.mmCtxProps = async function(node_id,path){ ctx.style.display='none';
     const body=document.getElementById('mm-props-body'); body.innerHTML='Chargement…'; document.getElementById('mm-props').style.display='flex';
     try{ const d=await (await fetch(`/api/media-manager/props?node_id=${node_id}&path=${encodeURIComponent(path)}`)).json();
