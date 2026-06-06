@@ -1,0 +1,72 @@
+{% extends "layout.html" %}
+{% block title %}Gestionnaire de Médias — Bobi.Studio{% endblock %}
+
+{% block content %}
+<div style="display:flex; align-items:baseline; gap:16px; flex-wrap:wrap">
+  <h1 style="margin:0 auto 0 0">Gestionnaire de Médias</h1>
+  <a href="/medias" class="btn">← Médias</a>
+  <button class="btn btn-blue" onclick="mmLoad()">Rafraîchir</button>
+</div>
+
+<div class="row" style="gap:var(--space-3); align-items:center; flex-wrap:wrap; margin:12px 0">
+  <input id="mm-search" placeholder="Rechercher (nom, projet, container)…" style="max-width:280px" oninput="mmRender()">
+  <select id="mm-node" onchange="mmRender()"><option value="">Tous les nœuds</option></select>
+  <span id="mm-count" class="meta"></span>
+</div>
+
+<div id="mm-list" class="meta" style="border:1px solid var(--border); border-radius:8px; overflow:auto">Chargement…</div>
+
+<script>
+(function () {
+  let ASSETS = [], NODES = [], SORT = {key:'mtime', dir:-1};
+  function _fmtSize(n){ if(n==null)return''; const u=['o','Ko','Mo','Go','To'];let i=0,v=n;while(v>=1024&&i<u.length-1){v/=1024;i++;}return (i?v.toFixed(1):v)+' '+u[i]; }
+  function _fmtDate(t){ if(!t)return''; return new Date(t*1000).toLocaleString(); }
+  function _fmtDur(s){ if(!s)return''; s=Math.round(s); const h=(s/3600|0),m=((s%3600)/60|0),x=s%60; return (h?String(h).padStart(2,'0')+':':'')+String(m).padStart(2,'0')+':'+String(x).padStart(2,'0'); }
+  function _esc(s){ return window.escapeHtml ? escapeHtml(s==null?'':s) : String(s==null?'':s); }
+  function _fmt(a){ const f=a.format||{}; return f.width?`${f.width}×${f.height} ${f.fps||''}p ${(f.chroma||'')} ${(f.codec||'')}`.trim():''; }
+  function _tc(a){ const t=a.timecode||{}; return t.present==='true'||t.present===true ? (t.start||'✓')+(t.source?` (${t.source})`:'') : ''; }
+
+  window.mmLoad = async function () {
+    const box = document.getElementById('mm-list'); box.textContent = 'Chargement…';
+    try {
+      const d = await (await fetch('/api/media-manager/assets')).json();
+      ASSETS = d.assets || []; NODES = d.nodes || [];
+      const sel = document.getElementById('mm-node');
+      sel.innerHTML = '<option value="">Tous les nœuds</option>' + NODES.map(n=>`<option value="${n.id}">${_esc(n.name)}</option>`).join('');
+      mmRender();
+    } catch (e) { box.textContent = 'Erreur de chargement.'; }
+  };
+
+  window.mmSort = function (k){ if(SORT.key===k)SORT.dir=-SORT.dir; else {SORT.key=k;SORT.dir=1;} mmRender(); };
+
+  window.mmRender = function () {
+    const q = (document.getElementById('mm-search').value||'').toLowerCase();
+    const nodeF = document.getElementById('mm-node').value;
+    let rows = ASSETS.filter(a => (!nodeF || String(a.node_id)===nodeF) &&
+      (!q || (a.name+' '+(a.project||'')+' '+(a.container||'')).toLowerCase().includes(q)));
+    rows.sort((a,b)=>{ const va=a[SORT.key]??'', vb=b[SORT.key]??''; if(va<vb)return -SORT.dir; if(va>vb)return SORT.dir; return 0; });
+    document.getElementById('mm-count').textContent = rows.length + ' média(s)';
+    const th=(k,l)=>`<th style="text-align:left;padding:6px 10px;cursor:pointer;position:sticky;top:0;background:var(--bg-card)" onclick="mmSort('${k}')">${l}${SORT.key===k?(SORT.dir>0?' ▲':' ▼'):''}</th>`;
+    let h='<table style="width:100%;border-collapse:collapse;font-size:0.9em"><thead><tr>'
+      +th('name','Nom')+th('node','Nœud')+th('project','Projet')+th('container','Container')
+      +th('created_at','Créé')+th('duration','Durée')+'<th style="text-align:left;padding:6px 10px">Format</th><th style="text-align:left;padding:6px 10px">TC</th>'+th('size','Taille')+'</tr></thead><tbody>';
+    rows.forEach(a=>{
+      h+=`<tr style="border-top:1px solid var(--border-soft)">
+        <td style="padding:6px 10px">📄 ${_esc(a.name)}${a.has_meta?'':' <span class="meta" title="pas de métadonnées (sidecar absent)">·?</span>'}</td>
+        <td style="padding:6px 10px">${_esc(a.node)}</td>
+        <td style="padding:6px 10px">${_esc(a.project||'')}</td>
+        <td style="padding:6px 10px">${_esc(a.container||'')}</td>
+        <td style="padding:6px 10px">${_esc(a.created_at||_fmtDate(a.mtime))}</td>
+        <td style="padding:6px 10px">${_fmtDur(a.duration)}</td>
+        <td style="padding:6px 10px">${_esc(_fmt(a))}</td>
+        <td style="padding:6px 10px">${_esc(_tc(a))}</td>
+        <td style="padding:6px 10px">${_fmtSize(a.size)}</td></tr>`;
+    });
+    h+='</tbody></table>';
+    document.getElementById('mm-list').innerHTML = rows.length ? h : '<div style="padding:10px">Aucun média.</div>';
+  };
+
+  mmLoad();
+})();
+</script>
+{% endblock %}
