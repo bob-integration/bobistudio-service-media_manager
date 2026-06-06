@@ -222,7 +222,14 @@
     if(ext){ e.preventDefault();
       const sid=parseInt(ext.dataset.share), path=ext.dataset.path;
       const nodesSub=DATA.nodes.map(n=>`<div class="it" onclick="mmExtTransfer(${sid},'${_esc(path)}',${n.id})">→ ${_esc(n.name)}</div>`).join('')||'<div class="it">(aucun nœud)</div>';
-      ctx.innerHTML=`<div class="it has-sub">Copier vers un nœud ▸<div class="sub">${nodesSub}</div></div>`;
+      let extTrans='';
+      const tcs=(DATA.transcoders||[]);
+      if(tcs.length && (DATA.presets||[]).length){
+        const sub=tcs.map(t=>{ const ps=(DATA.presets||[]).map(p=>`<div class="it" onclick="mmCtxTranscodeExt(${sid},'${_esc(path)}',${t.vmid},'${p.key}')">${_esc(p.label)}</div>`).join('');
+          return `<div class="it has-sub">${_esc(t.hostname||('#'+t.vmid))} ▸<div class="sub">${ps}</div></div>`; }).join('');
+        extTrans=`<div class="it has-sub">Transcoder vers ▸<div class="sub">${sub}</div></div>`;
+      }
+      ctx.innerHTML=`<div class="it has-sub">Copier vers un nœud ▸<div class="sub">${nodesSub}</div></div>`+extTrans;
       ctx.style.left=Math.min(e.clientX, innerWidth-220)+'px'; ctx.style.top=Math.min(e.clientY, innerHeight-120)+'px'; ctx.style.display='block'; return;
     }
     const tr=e.target.closest('tr[data-k]'); if(!tr) return; e.preventDefault();
@@ -257,6 +264,9 @@
   window.mmCtxTranscode = async function(vmid,path,preset){ ctx.style.display='none';
     const r=await fetch('/api/media-manager/transcode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({transcoder_vmid:vmid,path,preset})});
     const j=await r.json().catch(()=>({})); (window.mxlToast||alert)(r.ok&&j.ok?'Transcodage soumis':(j.error||'échec'), (r.ok&&j.ok)?'info':'error'); };
+  window.mmCtxTranscodeExt = async function(sid,path,vmid,preset){ ctx.style.display='none';
+    const r=await fetch('/api/media-manager/transcode-external',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({share_id:sid,path,transcoder_vmid:vmid,preset})});
+    const j=await r.json().catch(()=>({})); (window.mxlToast||alert)(r.ok&&j.ok?'Transcodage externe soumis':(j.error||'échec'), (r.ok&&j.ok)?'info':'error'); };
   window.mmCtxProps = async function(node_id,path){ ctx.style.display='none';
     const body=document.getElementById('mm-props-body'); body.innerHTML='Chargement…'; document.getElementById('mm-props').style.display='flex';
     try{ const d=await (await fetch(`/api/media-manager/props?node_id=${node_id}&path=${encodeURIComponent(path)}`)).json();

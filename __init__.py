@@ -563,6 +563,33 @@ def _umount_share(s):
     return True, "démonté"
 
 
+def _mount_share_on_node(node, share):
+    """Phase C.2 — monte le partage externe sur l'HÔTE DU NŒUD, en lecture seule, sous un
+    sous-dossier du media_mount (`<media_mount>/.ext/<slug>`) déjà bindé dans /mnt/media du
+    conteneur transcodeur. Idempotent (laissé monté). Retourne (ok, msg, rel_prefix) où
+    rel_prefix est le chemin relatif au media_mount à préfixer au chemin source."""
+    from app.template_recreate import ssh_run
+    host = node.get("host")
+    mount = _mount(node).rstrip("/")
+    if not host:
+        return False, "hôte du nœud inconnu", None
+    slug = _slug(share["name"])
+    rel_prefix = ".ext/" + slug
+    target = mount + "/" + rel_prefix
+    if share["type"] == "cifs":
+        cred = "username=%s,password=%s" % (share.get("username") or "guest", share.get("password") or "")
+        opts = "ro," + cred + ("," + share["options"] if share.get("options") else "")
+    else:
+        opts = "ro" + ("," + share["options"] if share.get("options") else "")
+    cmd = ("mkdir -p %s && (mountpoint -q %s || mount -t %s %s %s -o %s)"
+           % (shlex.quote(target), shlex.quote(target), shlex.quote(share["type"]),
+              shlex.quote(share["remote"]), shlex.quote(target), shlex.quote(opts)))
+    rc, out, err = ssh_run(host, cmd, timeout=40)
+    if rc != 0:
+        return False, ((err or out) or "montage échoué")[-200:], None
+    return True, "monté", rel_prefix
+
+
 def _ext_list(share, rel):
     """Listing local confiné au point de montage (anti-traversal)."""
     base = os.path.realpath(_share_mount_path(share))
@@ -996,3 +1023,47 @@ def register_routes(bp):
         db_add_alert("Transcodage soumis (%s, %s) → transcodeur #%s" % (os.path.basename(path), preset, vmid),
                      "info" if ok else "error")
         return jsonify({"ok": ok}), (200 if ok else 502)
+
+    # ── Transcodage Phase C.2 : source EXTERNE lue directement par le transcodeur ──
+    # On monte le partage (ro) sur l'hôte du nœud du transcodeur, sous <media_mount>/.ext/<slug>
+    # (déjà bindé dans /mnt/media), puis on soumet le job avec input = .ext/<slug>/<chemin>.
+    @bp.route("/api/media-manager/transcode-external", methods=["POST"])
+    @require_perm("media.manage")
+    def media_transcode_external():
+        import json as _j
+        import requests
+        from flask import request
+        from app.proxmox import get_container_ip
+        from app.database import db_get_containers, db_get_nodes, db_add_alert
+        d = request.json or {}
+        sid = d.get("share_id"); vmid = d.get("transcoder_vmid")
+        rel = (d.get("path") or "").strip().lstrip("/"); preset = d.get("preset")
+        if not (sid and vmid and rel and preset):
+            return jsonify({"error": "share_id, transcoder_vmid, path et preset requis"}), 400
+        s = _visible_share(sid)
+        if not s:
+            return jsonify({"error": "partage inconnu ou accès refusé"}), 403
+        # Résout le conteneur transcodeur → son nœud.
+        cont = next((c for c in db_get_containers() if c["vmid"] == vmid), None)
+        if not cont:
+            return jsonify({"error": "transcodeur inconnu"}), 404
+        node = {n["id"]: n for n in db_get_nodes()}.get(cont.get("node_id"))
+        if not node:
+            return jsonify({"error": "nœud du transcodeur introuvable"}), 404
+        ok, msg, rel_prefix = _mount_share_on_node(node, s)
+        if not ok:
+            return jsonify({"error": "montage externe sur le nœud échoué : %s" % msg}), 502
+        ip = get_container_ip(vmid)
+        if not ip:
+            return jsonify({"error": "transcodeur injoignable (IP)"}), 502
+        src = rel_prefix + "/" + rel
+        try:
+            r = requests.post("http://%s:8082/submit" % ip,
+                              json={"type": "video", "input": src, "params": {"preset": preset}},
+                              timeout=10)
+            sub_ok = r.status_code < 300
+        except Exception as e:
+            return jsonify({"error": "soumission échouée : %s" % e}), 502
+        db_add_alert("Transcodage externe soumis (%s/%s, %s) → transcodeur #%s"
+                     % (s["name"], os.path.basename(rel), preset, vmid), "info" if sub_ok else "error")
+        return jsonify({"ok": sub_ok}), (200 if sub_ok else 502)
