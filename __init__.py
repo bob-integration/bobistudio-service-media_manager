@@ -22,6 +22,13 @@ log = logging.getLogger(__name__)
 PLUGIN_VERSION = "0.1.0"
 
 _MEDIA_EXTS = (".mp4", ".mkv", ".mov", ".avi", ".ts", ".m4v", ".wav", ".mxf", ".mp3", ".aac")
+# Défaut du bind média (cohérent avec deploy_compute et le service files) quand le nœud n'a pas
+# de media_mount explicite — sinon les médias déposés au défaut /srv/mxl-media seraient invisibles.
+_DEFAULT_MEDIA = "/srv/mxl-media"
+
+
+def _mount(node):
+    return (node.get("media_mount") or "").strip() or _DEFAULT_MEDIA
 
 
 def _parse_sidecar(content):
@@ -89,7 +96,7 @@ def _node_assets(node, proj_map):
     """Liste des assets média d'un nœud : fichiers + métadonnées sidecar + projet enrichi."""
     from app.template_recreate import ssh_run
     host = node["host"]
-    mount = (node.get("media_mount") or "").rstrip("/")
+    mount = _mount(node).rstrip("/")
     if not (host and mount):
         return []
     cmd = ("find %s -type f -not -name '*.xml' -printf '%%P\\t%%s\\t%%T@\\n' 2>/dev/null"
@@ -127,7 +134,7 @@ def _all_assets():
     proj_map = _hostname_project_map()
     out = []
     for n in db_get_nodes():
-        if not (n.get("media_mount") and n.get("host")):
+        if not n.get("host"):
             continue
         try:
             out += _node_assets(n, proj_map)
@@ -185,8 +192,8 @@ def _transfer(src_node, dest_node, rel):
     """Transfère <rel> (+ son sidecar .xml) du nœud source vers le nœud cible (même chemin relatif)."""
     from app.database import db_add_alert
     sh, dh = src_node["host"], dest_node["host"]
-    sm = (src_node["media_mount"] or "").rstrip("/")
-    dm = (dest_node["media_mount"] or "").rstrip("/")
+    sm = _mount(src_node).rstrip("/")
+    dm = _mount(dest_node).rstrip("/")
     src_abs = sm + "/" + rel
     dest_abs = dm + "/" + rel
     ok, msg = _stream_copy(sh, src_abs, dh, dest_abs)
@@ -215,7 +222,7 @@ def register_routes(bp):
     @require_perm("media.manage")
     def media_manager_assets():
         nodes = [{"id": n["id"], "name": n["name"]}
-                 for n in db_get_nodes() if n.get("media_mount") and n.get("host")]
+                 for n in db_get_nodes() if n.get("host")]
         assets = _all_assets()
         bins = _bins_with_items()
         # Appartenance aux bins par asset (clé node_id|path).
@@ -263,13 +270,13 @@ def register_routes(bp):
         dest_id = d.get("dest_node_id")
         nodes = {n["id"]: n for n in db_get_nodes()}
         dest = nodes.get(dest_id)
-        if not dest or not (dest.get("host") and dest.get("media_mount")):
+        if not dest or not dest.get("host"):
             return jsonify({"error": "nœud cible invalide"}), 400
         jobs = []
         for it in items:
             src = nodes.get(it.get("node_id"))
             path = (it.get("path") or "").strip()
-            if src and path and src["id"] != dest["id"] and src.get("host") and src.get("media_mount"):
+            if src and path and src["id"] != dest["id"] and src.get("host"):
                 jobs.append((src, path))
         if not jobs:
             return jsonify({"error": "rien à transférer (ou même nœud)"}), 400
