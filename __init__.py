@@ -347,6 +347,13 @@ def _ensure_tables():
         icols = [r[1] for r in db.execute("PRAGMA table_info(media_bin_items)")]
         if "kind" not in icols:
             db.execute("ALTER TABLE media_bin_items ADD COLUMN kind TEXT DEFAULT 'clip'")
+        # Stockage externe (SMB/NFS) monté sur l'orchestrateur + ACL par utilisateur/projet.
+        db.execute("CREATE TABLE IF NOT EXISTS ext_shares ("
+                   "id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, type TEXT NOT NULL, "
+                   "remote TEXT NOT NULL, mount_point TEXT, options TEXT, username TEXT, "
+                   "password TEXT, created_at TEXT)")
+        db.execute("CREATE TABLE IF NOT EXISTS ext_share_acl ("
+                   "share_id INTEGER NOT NULL, user_id INTEGER, project_id INTEGER)")
         db.commit()
 
 
@@ -450,6 +457,139 @@ def _transfer(src_node, dest_node, rel):
         db_add_alert("Transfert média échoué (%s → %s, %s) : %s"
                      % (src_node["name"], dest_node["name"], rel, msg), "error")
     return ok
+
+
+# ─── Stockage externe (SMB/NFS monté sur l'orchestrateur) + ACL ───────────────
+_EXT_ROOT = "/mnt/ext"
+
+
+def _slug(name):
+    import re
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", (name or "share")).strip("_") or "share"
+
+
+def _share_mount_path(s):
+    return (s.get("mount_point") or "").strip() or (_EXT_ROOT + "/" + _slug(s["name"]))
+
+
+def _is_mounted(path):
+    try:
+        return subprocess.run(["mountpoint", "-q", path]).returncode == 0
+    except Exception:
+        try:
+            with open("/proc/mounts") as f:
+                return any(len(l.split()) > 1 and l.split()[1] == path for l in f)
+        except Exception:
+            return False
+
+
+def _shares():
+    """Tous les partages + leur ACL (acl_users/acl_projects) + statut de montage."""
+    from app.database import get_db
+    _ensure_tables()
+    with get_db() as db:
+        shares = [dict(r) for r in db.execute("SELECT * FROM ext_shares ORDER BY name")]
+        acl = [dict(r) for r in db.execute("SELECT * FROM ext_share_acl")]
+    by = {}
+    for r in acl:
+        e = by.setdefault(r["share_id"], {"users": [], "projects": []})
+        if r["user_id"] is not None:
+            e["users"].append(r["user_id"])
+        if r["project_id"] is not None:
+            e["projects"].append(r["project_id"])
+    for s in shares:
+        a = by.get(s["id"], {"users": [], "projects": []})
+        s["acl_users"] = a["users"]
+        s["acl_projects"] = a["projects"]
+        s["mount"] = _share_mount_path(s)
+        s["mounted"] = _is_mounted(s["mount"])
+    return shares
+
+
+def _share_visible(share, user, project_id=None):
+    """ACL : admin voit tout ; ACL vide = ouvert (média.manage déjà requis) ; sinon utilisateur
+    autorisé OU (contexte projet fourni ∈ projets autorisés)."""
+    if not user:
+        return False
+    if user.get("role") == "admin":
+        return True
+    if not share["acl_users"] and not share["acl_projects"]:
+        return True
+    if user.get("id") in share["acl_users"]:
+        return True
+    if project_id is not None and project_id in share["acl_projects"]:
+        return True
+    return False
+
+
+def _mount_share(s):
+    path = _share_mount_path(s)
+    if _is_mounted(path):
+        return True, "déjà monté"
+    try:
+        subprocess.run(["mkdir", "-p", path], check=False)
+        opts = []
+        if s["type"] == "cifs":
+            cred = "username=%s,password=%s" % (s.get("username") or "guest", s.get("password") or "")
+            opts = ["-o", cred + ("," + s["options"] if s.get("options") else "")]
+        elif s.get("options"):
+            opts = ["-o", s["options"]]
+        r = subprocess.run(["mount", "-t", s["type"], s["remote"], path] + opts,
+                           capture_output=True, text=True, timeout=30)
+        return (r.returncode == 0), ("monté" if r.returncode == 0 else (r.stderr or r.stdout)[-200:])
+    except FileNotFoundError:
+        return False, "outils de montage absents (installer cifs-utils / nfs-common)"
+    except Exception as e:
+        return False, str(e)
+
+
+def _umount_share(s):
+    try:
+        subprocess.run(["umount", _share_mount_path(s)], capture_output=True, text=True, timeout=20)
+    except Exception:
+        pass
+    return True, "démonté"
+
+
+def _ext_list(share, rel):
+    """Listing local confiné au point de montage (anti-traversal)."""
+    base = os.path.realpath(_share_mount_path(share))
+    full = os.path.realpath(os.path.join(base, (rel or "").lstrip("/")))
+    if full != base and not full.startswith(base + os.sep):
+        raise ValueError("hors racine")
+    if not os.path.isdir(full):
+        raise ValueError("pas un dossier (partage monté ?)")
+    items = []
+    for name in os.listdir(full):
+        p = os.path.join(full, name)
+        try:
+            st = os.stat(p)
+            items.append({"name": name, "type": "dir" if os.path.isdir(p) else "file",
+                          "size": st.st_size, "mtime": int(st.st_mtime),
+                          "ext": os.path.splitext(name)[1].lower()})
+        except OSError:
+            pass
+    items.sort(key=lambda x: (0 if x["type"] == "dir" else 1, x["name"].lower()))
+    return full, items
+
+
+def _stream_local_to_node(local_abs, dest_node, dest_rel):
+    """Streame un fichier LOCAL (montage externe) vers un nœud : cat <local> | ssh dest cat>."""
+    import shlex as _sh
+    dest_abs = _mount(dest_node).rstrip("/") + "/" + dest_rel
+    remote = "mkdir -p %s && cat > %s" % (_sh.quote(posixpath.dirname(dest_abs)), _sh.quote(dest_abs))
+    cmd = ("cat %s | ssh %s root@%s %s"
+           % (_sh.quote(local_abs), _SSH_OPT, _sh.quote(dest_node["host"]), _sh.quote(remote)))
+    r = subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=3600)
+    return r.returncode == 0, (r.stdout or b"").decode("utf-8", "replace")[-200:]
+
+
+def _save_share_acl(db, share_id, users, projects):
+    db.execute("DELETE FROM ext_share_acl WHERE share_id=?", (share_id,))
+    for u in users or []:
+        db.execute("INSERT INTO ext_share_acl (share_id, user_id) VALUES (?, ?)", (share_id, int(u)))
+    for p in projects or []:
+        db.execute("INSERT INTO ext_share_acl (share_id, project_id) VALUES (?, ?)", (share_id, int(p)))
 
 
 # ─── Routes ───────────────────────────────────────────────────────────────────
@@ -659,3 +799,147 @@ def register_routes(bp):
                                  "same_size": int((o2 or "0").strip() or 0) == size})
         return jsonify({"node": node["name"], "path": path, "name": name, "size": size,
                         "xml": xml_raw or "", "sidecar": sidecar, "probe": probe, "presence": presence})
+
+    # ── Stockage externe — config admin (settings.edit) ──
+    @bp.route("/api/media-manager/shares", methods=["GET"])
+    @require_perm("settings.edit")
+    def ext_shares_list():
+        from app.database import db_list_users, db_get_projects
+        shares = _shares()
+        for s in shares:        # ne pas exposer le mot de passe
+            s.pop("password", None)
+        return jsonify({"shares": shares,
+                        "users": [{"id": u["id"], "username": u["username"]} for u in db_list_users()],
+                        "projects": [{"id": p["id"], "name": p["name"]} for p in db_get_projects()]})
+
+    @bp.route("/api/media-manager/shares", methods=["POST"])
+    @require_perm("settings.edit")
+    def ext_share_create():
+        import datetime
+        from flask import request
+        from app.database import get_db
+        d = request.json or {}
+        if not (d.get("name") and d.get("type") in ("cifs", "nfs") and d.get("remote")):
+            return jsonify({"error": "name, type (cifs|nfs) et remote requis"}), 400
+        _ensure_tables()
+        with get_db() as db:
+            cur = db.execute("INSERT INTO ext_shares (name,type,remote,mount_point,options,username,password,created_at) "
+                             "VALUES (?,?,?,?,?,?,?,?)",
+                             (d["name"].strip(), d["type"], d["remote"].strip(),
+                              (d.get("mount_point") or "").strip() or None, (d.get("options") or "").strip() or None,
+                              (d.get("username") or "").strip() or None, d.get("password") or None,
+                              datetime.datetime.now().isoformat(timespec="seconds")))
+            _save_share_acl(db, cur.lastrowid, d.get("acl_users"), d.get("acl_projects"))
+            db.commit()
+            return jsonify({"ok": True, "id": cur.lastrowid})
+
+    @bp.route("/api/media-manager/shares/<int:sid>", methods=["PATCH", "DELETE"])
+    @require_perm("settings.edit")
+    def ext_share_edit(sid):
+        from flask import request
+        from app.database import get_db
+        _ensure_tables()
+        cur = next((s for s in _shares() if s["id"] == sid), None)
+        if not cur:
+            return jsonify({"error": "partage inconnu"}), 404
+        if request.method == "DELETE":
+            _umount_share(cur)
+            with get_db() as db:
+                db.execute("DELETE FROM ext_share_acl WHERE share_id=?", (sid,))
+                db.execute("DELETE FROM ext_shares WHERE id=?", (sid,))
+                db.commit()
+            return jsonify({"ok": True})
+        d = request.json or {}
+        cols = ("name", "type", "remote", "mount_point", "options", "username", "password")
+        sets, args = [], []
+        for k in cols:
+            if k in d:
+                sets.append("%s=?" % k); args.append((d[k] or None) if k != "name" else (d[k] or "").strip())
+        with get_db() as db:
+            if sets:
+                args.append(sid)
+                db.execute("UPDATE ext_shares SET %s WHERE id=?" % ", ".join(sets), args)
+            if "acl_users" in d or "acl_projects" in d:
+                _save_share_acl(db, sid, d.get("acl_users", cur["acl_users"]), d.get("acl_projects", cur["acl_projects"]))
+            db.commit()
+        return jsonify({"ok": True})
+
+    @bp.route("/api/media-manager/shares/<int:sid>/mount", methods=["POST"])
+    @require_perm("settings.edit")
+    def ext_share_mount(sid):
+        s = next((s for s in _shares() if s["id"] == sid), None)
+        if not s:
+            return jsonify({"error": "partage inconnu"}), 404
+        ok, msg = _mount_share(s)
+        return jsonify({"ok": ok, "msg": msg}), (200 if ok else 500)
+
+    @bp.route("/api/media-manager/shares/<int:sid>/umount", methods=["POST"])
+    @require_perm("settings.edit")
+    def ext_share_umount(sid):
+        s = next((s for s in _shares() if s["id"] == sid), None)
+        if not s:
+            return jsonify({"error": "partage inconnu"}), 404
+        ok, msg = _umount_share(s)
+        return jsonify({"ok": ok, "msg": msg})
+
+    # ── Stockage externe — accès utilisateur (média.manage, filtré ACL) ──
+    def _visible_share(sid):
+        from app.auth import current_user
+        from flask import request
+        pid = request.args.get("project_id", type=int)
+        s = next((s for s in _shares() if s["id"] == sid), None)
+        return s if (s and _share_visible(s, current_user(), pid)) else None
+
+    @bp.route("/api/media-manager/external", methods=["GET"])
+    @require_perm("media.manage")
+    def ext_user_list():
+        from app.auth import current_user
+        from flask import request
+        pid = request.args.get("project_id", type=int)
+        u = current_user()
+        out = [{"id": s["id"], "name": s["name"], "type": s["type"], "mounted": s["mounted"]}
+               for s in _shares() if _share_visible(s, u, pid)]
+        return jsonify({"shares": out})
+
+    @bp.route("/api/media-manager/external/<int:sid>/list", methods=["GET"])
+    @require_perm("media.manage")
+    def ext_user_browse(sid):
+        from flask import request
+        s = _visible_share(sid)
+        if not s:
+            return jsonify({"error": "partage inconnu ou accès refusé"}), 403
+        if not s["mounted"]:
+            return jsonify({"error": "partage non monté"}), 409
+        try:
+            _full, items = _ext_list(s, request.args.get("path") or "")
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        return jsonify({"path": request.args.get("path") or "", "items": items})
+
+    @bp.route("/api/media-manager/external/<int:sid>/transfer", methods=["POST"])
+    @require_perm("media.manage")
+    def ext_user_transfer(sid):
+        import threading
+        from flask import request
+        from app.database import db_get_nodes, db_add_alert
+        s = _visible_share(sid)
+        if not s:
+            return jsonify({"error": "partage inconnu ou accès refusé"}), 403
+        d = request.json or {}
+        rel = (d.get("path") or "").strip()
+        dest = {n["id"]: n for n in db_get_nodes()}.get(d.get("dest_node_id"))
+        if not rel or not dest or not dest.get("host"):
+            return jsonify({"error": "chemin et nœud cible requis"}), 400
+        base = os.path.realpath(_share_mount_path(s))
+        local_abs = os.path.realpath(os.path.join(base, rel.lstrip("/")))
+        if local_abs != base and not local_abs.startswith(base + os.sep):
+            return jsonify({"error": "hors racine"}), 400
+        dest_rel = os.path.basename(rel)
+
+        def _run():
+            ok, msg = _stream_local_to_node(local_abs, dest, dest_rel)
+            db_add_alert("Transfert externe %s → %s (%s) : %s"
+                         % (s["name"], dest["name"], dest_rel, "OK" if ok else msg),
+                         "info" if ok else "error")
+        threading.Thread(target=_run, daemon=True).start()
+        return jsonify({"ok": True})
