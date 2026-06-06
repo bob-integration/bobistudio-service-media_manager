@@ -2,8 +2,87 @@
 <div id="set-tab-media_manager" class="set-tab-content" style="display:none">
   <h2>Gestionnaire de Médias</h2>
   <div class="meta" style="margin-bottom:var(--space-3)">
-    Vue à plat de tous les médias de tous les nœuds, avec métadonnées (projet, container créateur,
-    dates, timecode, format), bins virtuels et transfert inter-nœud.
+    Vue à plat de tous les médias de tous les nœuds (métadonnées, bins, transfert). Interface dans
+    Médias → Gestionnaire de Médias.
   </div>
-  <a href="/medias/manager" class="btn btn-blue">Ouvrir le Gestionnaire de Médias</a>
+  <a href="/medias/manager" class="btn btn-blue" style="margin-bottom:var(--space-4)">Ouvrir le Gestionnaire de Médias</a>
+
+  <h3>Stockage externe (SMB / NFS)</h3>
+  <div class="meta" style="margin-bottom:var(--space-2)">
+    Partages montés sur l'orchestrateur, navigables dans l'onglet « Externe ». L'accès est filtré par
+    <strong>utilisateurs et/ou projets</strong> autorisés (vide = ouvert à tous les utilisateurs ayant
+    « Gestion des médias »). Prérequis hôte : <code>cifs-utils</code> / <code>nfs-common</code>.
+  </div>
+  <div id="ext-shares-list" class="meta" style="margin-bottom:var(--space-3)">Chargement…</div>
+
+  <div class="form" style="background:var(--bg-card); border:1px solid var(--border); border-radius:8px; padding:var(--space-3)">
+    <div class="row" style="gap:var(--space-3); flex-wrap:wrap; align-items:flex-end">
+      <div class="field" style="max-width:160px"><label>Nom</label><input id="ext_name" placeholder="Archives"></div>
+      <div class="field" style="max-width:110px"><label>Type</label><select id="ext_type"><option value="cifs">SMB/CIFS</option><option value="nfs">NFS</option></select></div>
+      <div class="field"><label>Remote</label><input id="ext_remote" placeholder="//serveur/partage  ou  serveur:/export"></div>
+    </div>
+    <div class="row" style="gap:var(--space-3); flex-wrap:wrap; align-items:flex-end; margin-top:var(--space-2)">
+      <div class="field" style="max-width:160px"><label>Utilisateur (SMB)</label><input id="ext_user" placeholder="(optionnel)"></div>
+      <div class="field" style="max-width:160px"><label>Mot de passe (SMB)</label><input id="ext_pass" type="password" placeholder="(optionnel)"></div>
+      <div class="field"><label>Options mount</label><input id="ext_opts" placeholder="ex. vers=3.0,ro"></div>
+      <div class="field"><label>Point de montage</label><input id="ext_mp" placeholder="défaut /mnt/ext/<nom>"></div>
+    </div>
+    <div class="row" style="gap:var(--space-3); flex-wrap:wrap; align-items:flex-end; margin-top:var(--space-2)">
+      <div class="field"><label>Utilisateurs autorisés</label><select id="ext_acl_users" multiple size="3" style="min-width:160px"></select></div>
+      <div class="field"><label>Projets autorisés</label><select id="ext_acl_projects" multiple size="3" style="min-width:160px"></select></div>
+      <button class="btn btn-blue" onclick="extCreateShare()">Ajouter le partage</button>
+      <span id="ext_add_msg" class="meta"></span>
+    </div>
+  </div>
 </div>
+
+<script>
+(function () {
+  if (window._extInit) return; window._extInit = true;
+  let USERS = [], PROJECTS = [];
+  function _esc(s){ return window.escapeHtml ? escapeHtml(s==null?'':s) : String(s==null?'':s); }
+
+  window.rafraichirExtShares = async function () {
+    const box = document.getElementById('ext-shares-list'); if (!box) return;
+    try {
+      const d = await (await fetch('/api/media-manager/shares')).json();
+      USERS = d.users || []; PROJECTS = d.projects || [];
+      const su = document.getElementById('ext_acl_users'); if (su && !su.options.length) su.innerHTML = USERS.map(u=>`<option value="${u.id}">${_esc(u.username)}</option>`).join('');
+      const sp = document.getElementById('ext_acl_projects'); if (sp && !sp.options.length) sp.innerHTML = PROJECTS.map(p=>`<option value="${p.id}">${_esc(p.name)}</option>`).join('');
+      const shares = d.shares || [];
+      box.innerHTML = shares.length ? shares.map(s => {
+        const badge = s.mounted ? '<span class="badge ready">monté</span>' : '<span class="badge stopped">non monté</span>';
+        const unames = (s.acl_users||[]).map(id=>(USERS.find(u=>u.id===id)||{}).username).filter(Boolean);
+        const pnames = (s.acl_projects||[]).map(id=>(PROJECTS.find(p=>p.id===id)||{}).name).filter(Boolean);
+        const acl = (!unames.length && !pnames.length) ? 'ouvert' : [unames.length?'users: '+unames.join(','):'', pnames.length?'projets: '+pnames.join(','):''].filter(Boolean).join(' · ');
+        return `<div style="background:var(--bg-card); border:1px solid var(--border); border-radius:8px; padding:var(--space-2); margin-bottom:6px">
+          <div class="row" style="align-items:center; gap:var(--space-3); flex-wrap:wrap">
+            <strong>${_esc(s.name)}</strong> <span class="meta">${s.type} · <code>${_esc(s.remote)}</code> → <code>${_esc(s.mount)}</code></span> ${badge}
+            <span style="flex:1"></span>
+            ${s.mounted ? `<button class="btn" onclick="extUmount(${s.id})">Démonter</button>` : `<button class="btn btn-green" onclick="extMount(${s.id})">Monter</button>`}
+            <button class="btn btn-red" onclick="extDeleteShare(${s.id})">Supprimer</button>
+          </div>
+          <div class="meta" style="margin-top:4px">Accès : ${_esc(acl)}</div>
+        </div>`;
+      }).join('') : '<span class="meta">Aucun partage défini.</span>';
+    } catch (e) { box.textContent = 'Erreur de chargement.'; }
+  };
+  function _sel(id){ return Array.from(document.getElementById(id).selectedOptions).map(o=>parseInt(o.value)); }
+  window.extCreateShare = async function () {
+    const msg = document.getElementById('ext_add_msg');
+    const body = { name:document.getElementById('ext_name').value.trim(), type:document.getElementById('ext_type').value,
+      remote:document.getElementById('ext_remote').value.trim(), username:document.getElementById('ext_user').value.trim(),
+      password:document.getElementById('ext_pass').value, options:document.getElementById('ext_opts').value.trim(),
+      mount_point:document.getElementById('ext_mp').value.trim(), acl_users:_sel('ext_acl_users'), acl_projects:_sel('ext_acl_projects') };
+    if (!body.name || !body.remote) { msg.style.color='var(--status-stopped-fg)'; msg.textContent='Nom et remote requis.'; return; }
+    msg.style.color='var(--text-muted)'; msg.textContent='Ajout…';
+    const r = await fetch('/api/media-manager/shares', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    const j = await r.json().catch(()=>({}));
+    if (r.ok) { msg.style.color='var(--status-running-fg)'; msg.textContent='✓ ajouté'; document.getElementById('ext_name').value=''; document.getElementById('ext_remote').value=''; rafraichirExtShares(); }
+    else { msg.style.color='var(--status-stopped-fg)'; msg.textContent='✕ '+(j.error||'échec'); }
+  };
+  window.extMount = async function (id) { const r=await fetch('/api/media-manager/shares/'+id+'/mount',{method:'POST'}); const j=await r.json().catch(()=>({})); if(!r.ok)(window.mxlToast||alert)(j.msg||j.error||'échec','error'); rafraichirExtShares(); };
+  window.extUmount = async function (id) { await fetch('/api/media-manager/shares/'+id+'/umount',{method:'POST'}); rafraichirExtShares(); };
+  window.extDeleteShare = async function (id) { if(!confirm('Supprimer ce partage ? (démonte + retire la config)'))return; await fetch('/api/media-manager/shares/'+id,{method:'DELETE'}); rafraichirExtShares(); };
+})();
+</script>

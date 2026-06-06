@@ -51,8 +51,8 @@
 <script>
 (function () {
   if (window._mmInit) return; window._mmInit = true;
-  let DATA = {assets:[], playlists:[], nodes:[], bins:[]};
-  let VIEW = {cat:'clips', node_id:null, bin_id:null};   // sélection sidebar
+  let DATA = {assets:[], playlists:[], nodes:[], bins:[], shares:[]};
+  let VIEW = {cat:'clips', node_id:null, bin_id:null, share_id:null, ext_path:''};   // sélection sidebar
   let SEL = new Set(), SORT = {key:'mtime', dir:-1}, EXP = {clips:true, playlists:false, bins:true};
   const _key = a => a.kind + '|' + a.node_id + '|' + a.path;
   function _fmtSize(n){ if(n==null)return''; const u=['o','Ko','Mo','Go','To'];let i=0,v=n;while(v>=1024&&i<u.length-1){v/=1024;i++;}return (i?v.toFixed(1):v)+' '+u[i]; }
@@ -71,6 +71,7 @@
     try {
       DATA = await (await fetch('/api/media-manager/assets')).json();
       DATA.assets=DATA.assets||[]; DATA.playlists=DATA.playlists||[]; DATA.nodes=DATA.nodes||[]; DATA.bins=DATA.bins||[];
+      try { DATA.shares = (await (await fetch('/api/media-manager/external')).json()).shares || []; } catch(e){ DATA.shares=[]; }
       document.getElementById('mm-xfer-target').innerHTML = DATA.nodes.length ? DATA.nodes.map(n=>`<option value="${n.id}">→ ${_esc(n.name)}</option>`).join('') : '<option value="">(aucun nœud)</option>';
       renderTree(); mmRender();
     } catch(e){ document.getElementById('mm-list').textContent='Erreur de chargement.'; }
@@ -92,7 +93,9 @@
       h+=binTreeHtml(null, 0);
       h+=`<div class="mm-node" onclick="mmCreateBin(null)" style="color:var(--text-muted)">＋ nouveau bin</div>`;
     } else if(cat==='externe'){
-      h+=`<div class="meta" style="padding:4px 6px">À venir (Phase B)</div>`;
+      if(!DATA.shares.length) h+=`<div class="meta" style="padding:4px 6px">Aucun partage (Réglages → Gestionnaire de Médias).</div>`;
+      DATA.shares.forEach(s=>{ const a=(VIEW.cat==='externe'&&VIEW.share_id===s.id);
+        h+=`<div class="mm-node ${a?'active':''}" onclick="mmSelectShare(${s.id})" title="${s.mounted?'monté':'non monté'}">🌐 ${_esc(s.name)}${s.mounted?'':' <span class="meta">⏏</span>'}</div>`; });
     }
     h+='</div>';
     return h;
@@ -120,6 +123,34 @@
   window.mmSelectCat = function(cat){ VIEW={cat,node_id:null,bin_id:null}; EXP[cat]=true; renderTree(); mmRender(); };
   window.mmSelectNode = function(cat,nid){ VIEW={cat,node_id:nid,bin_id:null}; renderTree(); mmRender(); };
   window.mmSelectBin = function(id){ VIEW={cat:'bins',node_id:null,bin_id:id}; renderTree(); mmRender(); };
+  window.mmSelectShare = function(id){ VIEW={cat:'externe',node_id:null,bin_id:null,share_id:id,ext_path:''}; renderTree(); mmRender(); };
+  window.mmExtGoto = function(p){ VIEW.ext_path=p; mmRenderExternal(); };
+  async function mmRenderExternal(){
+    const box=document.getElementById('mm-list'); box.innerHTML='Chargement…';
+    const sid=VIEW.share_id, path=VIEW.ext_path||'';
+    try{
+      const d=await (await fetch(`/api/media-manager/external/${sid}/list?path=${encodeURIComponent(path)}`)).json();
+      if(d.error){ box.innerHTML=`<div style="padding:10px;color:var(--status-stopped-fg)">${_esc(d.error)}</div>`; return; }
+      const segs=path?path.split('/'):[]; let acc=''; let crumb=`<a href="#" onclick="mmExtGoto('');return false">/</a>`;
+      segs.forEach(s=>{ acc=acc?acc+'/'+s:s; const a=acc; crumb+=` / <a href="#" onclick="mmExtGoto('${_esc(a)}');return false">${_esc(s)}</a>`; });
+      let h=`<div class="meta" style="padding:6px 10px">${crumb}</div><table style="width:100%;border-collapse:collapse;font-size:0.9em"><thead><tr>`
+        +`<th style="text-align:left;padding:6px 10px">Nom</th><th style="text-align:left;padding:6px 10px">Type</th><th style="text-align:left;padding:6px 10px">Taille</th><th style="text-align:left;padding:6px 10px">Date</th></tr></thead><tbody>`;
+      if(path) h+=`<tr><td colspan="4" style="padding:6px 10px"><a href="#" onclick="mmExtGoto('${_esc(path.split('/').slice(0,-1).join('/'))}');return false">⬆ ..</a></td></tr>`;
+      (d.items||[]).forEach(it=>{ const fp=path?path+'/'+it.name:it.name;
+        const open=it.type==='dir'?`mmExtGoto('${_esc(fp)}')`:'';
+        h+=`<tr data-ext="1" data-share="${sid}" data-path="${_esc(fp)}" data-name="${_esc(it.name)}" style="border-top:1px solid var(--border-soft)">`
+          +`<td style="padding:6px 10px">${it.type==='dir'?'📁':'📄'} ${open?`<a href="#" onclick="${open};return false">`:''}${_esc(it.name)}${open?'</a>':''}</td>`
+          +`<td style="padding:6px 10px">${it.type}</td><td style="padding:6px 10px">${it.type==='dir'?'':_fmtSize(it.size)}</td><td style="padding:6px 10px">${_fmtDate(it.mtime)}</td></tr>`;
+      });
+      h+='</tbody></table>';
+      box.innerHTML=h;
+    }catch(e){ box.textContent='Erreur.'; }
+  }
+  window.mmExtTransfer = async function(sid,path,dest){
+    document.getElementById('mm-ctx').style.display='none';
+    const r=await fetch(`/api/media-manager/external/${sid}/transfer`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path,dest_node_id:dest})});
+    const j=await r.json().catch(()=>({})); (window.mxlToast||alert)(r.ok?'Transfert lancé':(j.error||'échec'), r.ok?'info':'error');
+  };
 
   // ── Liste (panneau droit) ──
   function currentItems(){
@@ -131,6 +162,7 @@
   window.mmSort = function(k){ if(SORT.key===k)SORT.dir=-SORT.dir; else {SORT.key=k;SORT.dir=1;} mmRender(); };
   window.mmToggleSel = function(k,on){ if(on)SEL.add(k); else SEL.delete(k); };
   window.mmRender = function(){
+    if(VIEW.cat==='externe'){ if(VIEW.share_id!=null) mmRenderExternal(); else document.getElementById('mm-list').innerHTML='<div style="padding:10px" class="meta">Sélectionne un partage externe.</div>'; document.getElementById('mm-count').textContent=''; return; }
     const q=(document.getElementById('mm-search').value||'').toLowerCase();
     let rows=currentItems().filter(a=>!q||(a.name+' '+(a.project||'')+' '+(a.container||'')+' '+a.node).toLowerCase().includes(q));
     rows.sort((a,b)=>{ const va=a[SORT.key]??'', vb=b[SORT.key]??''; if(va<vb)return -SORT.dir; if(va>vb)return SORT.dir; return 0; });
@@ -185,6 +217,13 @@
   const ctx=document.getElementById('mm-ctx');
   document.addEventListener('click', e=>{ if(!ctx.contains(e.target)) ctx.style.display='none'; });
   document.getElementById('mm-list').addEventListener('contextmenu', e=>{
+    const ext=e.target.closest('tr[data-ext]');
+    if(ext){ e.preventDefault();
+      const sid=parseInt(ext.dataset.share), path=ext.dataset.path;
+      const nodesSub=DATA.nodes.map(n=>`<div class="it" onclick="mmExtTransfer(${sid},'${_esc(path)}',${n.id})">→ ${_esc(n.name)}</div>`).join('')||'<div class="it">(aucun nœud)</div>';
+      ctx.innerHTML=`<div class="it has-sub">Copier vers un nœud ▸<div class="sub">${nodesSub}</div></div>`;
+      ctx.style.left=Math.min(e.clientX, innerWidth-220)+'px'; ctx.style.top=Math.min(e.clientY, innerHeight-120)+'px'; ctx.style.display='block'; return;
+    }
     const tr=e.target.closest('tr[data-k]'); if(!tr) return; e.preventDefault();
     const node_id=parseInt(tr.dataset.node), path=tr.dataset.path, kind=tr.dataset.kind, name=tr.dataset.name;
     const nodesSub = DATA.nodes.filter(n=>n.id!==node_id).map(n=>`<div class="it" onclick="mmCtxCopy(${node_id},'${_esc(path)}','${kind}',${n.id})">→ ${_esc(n.name)}</div>`).join('') || '<div class="it">(aucun autre nœud)</div>';
