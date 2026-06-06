@@ -11,7 +11,10 @@ expose une page Médias → Gestionnaire de Médias. Bins virtuels + transfert i
 """
 import logging
 import os
+import posixpath
 import shlex
+import subprocess
+import threading
 import xml.etree.ElementTree as ET
 
 log = logging.getLogger(__name__)
@@ -160,6 +163,43 @@ def _bins_with_items():
     return bins
 
 
+# ─── Transfert inter-nœud (stream src→dest VIA l'orchestrateur) ───────────────
+_SSH_OPT = "-o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=8"
+
+
+def _stream_copy(src_host, src_abs, dest_host, dest_abs, timeout=3600):
+    """Copie un fichier d'un hôte à l'autre en streaming par l'orchestrateur (pas de stockage
+    intermédiaire, pas de confiance ssh requise entre nœuds) : `ssh src cat | ssh dest cat>`."""
+    src_remote = "cat " + shlex.quote(src_abs)
+    dest_remote = ("mkdir -p " + shlex.quote(posixpath.dirname(dest_abs)) +
+                   " && cat > " + shlex.quote(dest_abs))
+    cmd = ("ssh %s root@%s %s | ssh %s root@%s %s"
+           % (_SSH_OPT, shlex.quote(src_host), shlex.quote(src_remote),
+              _SSH_OPT, shlex.quote(dest_host), shlex.quote(dest_remote)))
+    r = subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       timeout=timeout)
+    return r.returncode == 0, (r.stdout or b"").decode("utf-8", "replace")[-300:]
+
+
+def _transfer(src_node, dest_node, rel):
+    """Transfère <rel> (+ son sidecar .xml) du nœud source vers le nœud cible (même chemin relatif)."""
+    from app.database import db_add_alert
+    sh, dh = src_node["host"], dest_node["host"]
+    sm = (src_node["media_mount"] or "").rstrip("/")
+    dm = (dest_node["media_mount"] or "").rstrip("/")
+    src_abs = sm + "/" + rel
+    dest_abs = dm + "/" + rel
+    ok, msg = _stream_copy(sh, src_abs, dh, dest_abs)
+    if ok:
+        # sidecar XML best-effort (ne bloque pas si absent).
+        _stream_copy(sh, src_abs + ".xml", dh, dest_abs + ".xml", timeout=120)
+        db_add_alert("Média transféré : %s → %s (%s)" % (src_node["name"], dest_node["name"], rel), "info")
+    else:
+        db_add_alert("Transfert média échoué (%s → %s, %s) : %s"
+                     % (src_node["name"], dest_node["name"], rel, msg), "error")
+    return ok
+
+
 # ─── Routes ───────────────────────────────────────────────────────────────────
 def register_routes(bp):
     from flask import jsonify, render_template
@@ -213,6 +253,32 @@ def register_routes(bp):
             db.execute("DELETE FROM media_bins WHERE id=?", (bin_id,))
             db.commit()
         return jsonify({"ok": True})
+
+    @bp.route("/api/media-manager/transfer", methods=["POST"])
+    @require_perm("media.manage")
+    def media_transfer():
+        from flask import request
+        d = request.json or {}
+        items = d.get("items") or []
+        dest_id = d.get("dest_node_id")
+        nodes = {n["id"]: n for n in db_get_nodes()}
+        dest = nodes.get(dest_id)
+        if not dest or not (dest.get("host") and dest.get("media_mount")):
+            return jsonify({"error": "nœud cible invalide"}), 400
+        jobs = []
+        for it in items:
+            src = nodes.get(it.get("node_id"))
+            path = (it.get("path") or "").strip()
+            if src and path and src["id"] != dest["id"] and src.get("host") and src.get("media_mount"):
+                jobs.append((src, path))
+        if not jobs:
+            return jsonify({"error": "rien à transférer (ou même nœud)"}), 400
+
+        def _run():
+            for src, path in jobs:
+                _transfer(src, dest, path)
+        threading.Thread(target=_run, daemon=True).start()
+        return jsonify({"ok": True, "count": len(jobs)})
 
     @bp.route("/api/media-manager/bins/<int:bin_id>/items", methods=["POST", "DELETE"])
     @require_perm("media.manage")

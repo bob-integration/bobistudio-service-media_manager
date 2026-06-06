@@ -24,6 +24,9 @@
   <select id="mm-bin-target"></select>
   <button class="btn" onclick="mmAddSel()">Ajouter la sélection</button>
   <button class="btn" onclick="mmDelSel()">Retirer</button>
+  <span style="border-left:1px solid var(--border); height:20px"></span>
+  <select id="mm-xfer-target"></select>
+  <button class="btn btn-blue" onclick="mmTransfer()">Transférer la sélection</button>
 </div>
 
 <div id="mm-list" class="meta" style="border:1px solid var(--border); border-radius:8px; overflow:auto">Chargement…</div>
@@ -46,6 +49,7 @@
       ASSETS = d.assets || []; NODES = d.nodes || []; BINS = d.bins || [];
       const sel = document.getElementById('mm-node');
       sel.innerHTML = '<option value="">Tous les nœuds</option>' + NODES.map(n=>`<option value="${n.id}">${_esc(n.name)}</option>`).join('');
+      document.getElementById('mm-xfer-target').innerHTML = NODES.length ? NODES.map(n=>`<option value="${n.id}">→ ${_esc(n.name)}</option>`).join('') : '<option value="">(aucun nœud)</option>';
       mmRenderBins();
       mmRender();
     } catch (e) { box.textContent = 'Erreur de chargement.'; }
@@ -109,6 +113,15 @@
     const bid=document.getElementById('mm-bin-target').value; if(!bid)return;
     for(const it of await _selItems()) await _api('/api/media-manager/bins/'+bid+'/items','DELETE',it);
     SEL.clear(); mmLoad();
+  };
+  window.mmTransfer = async function (){
+    const dest=document.getElementById('mm-xfer-target').value; const items=await _selItems();
+    if(!dest||!items.length){ alert('Sélectionne des médias et un nœud cible'); return; }
+    const r=await fetch('/api/media-manager/transfer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dest_node_id:parseInt(dest),items})});
+    const j=await r.json().catch(()=>({}));
+    if(window.mxlToast) mxlToast(r.ok?`Transfert lancé (${j.count} média(s))`:(j.error||'échec'), r.ok?'info':'error');
+    else alert(r.ok?'Transfert lancé':(j.error||'échec'));
+    SEL.clear(); mmRender();
   };
 
   mmLoad();
