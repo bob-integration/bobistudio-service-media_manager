@@ -73,7 +73,7 @@ def _node_sidecars(host, mount):
     """{chemin_xml_relatif: meta} pour tous les sidecars d'un nœud (1 seul ssh)."""
     cmd = ("find %s -name '*.xml' -printf '<<<%%P>>>\\n' -exec cat {} \\; 2>/dev/null"
            % shlex.quote(mount))
-    from app.template_recreate import ssh_run
+    from app.host_ops import ssh_run
     rc, out, _ = ssh_run(host, cmd, timeout=30)
     sidecars, cur, buf = {}, None, []
     for line in (out or "").splitlines():
@@ -101,7 +101,7 @@ def _ffprobe_node(node, rel, state):
     if state.get("count", 0) >= state.get("max", 120):
         return {}
     state["count"] = state.get("count", 0) + 1
-    from app.template_recreate import ssh_run
+    from app.host_ops import ssh_run
     host = node["host"]
     mount = _mount(node).rstrip("/")
     out = None
@@ -157,7 +157,7 @@ def _write_node_sidecar(node, rel, meta):
     UNIQUEMENT s'il est absent. Idempotent, best-effort. Même schéma <media> que le recorder,
     + <origin>imported</origin> pour marquer un fichier déposé (sans provenance recorder)."""
     import xml.sax.saxutils as _sx
-    from app.template_recreate import ssh_run
+    from app.host_ops import ssh_run
     host = node["host"]
     full = _mount(node).rstrip("/") + "/" + rel
     esc = _sx.escape
@@ -207,7 +207,7 @@ def _hostname_project_map():
 
 def _node_assets(node, proj_map):
     """Liste des assets média d'un nœud : fichiers + métadonnées sidecar + projet enrichi."""
-    from app.template_recreate import ssh_run
+    from app.host_ops import ssh_run
     host = node["host"]
     mount = _mount(node).rstrip("/")
     if not (host and mount):
@@ -272,7 +272,7 @@ def _node_assets(node, proj_map):
 
 def _node_playlists(node):
     """Playlists d'un nœud : `<mount>/Playlist/*.json` (nom, nb d'items, mtime), via 1 ssh."""
-    from app.template_recreate import ssh_run
+    from app.host_ops import ssh_run
     host = node["host"]
     mount = _mount(node).rstrip("/")
     pdir = mount + "/Playlist"
@@ -568,7 +568,7 @@ def _mount_share_on_node(node, share):
     sous-dossier du media_mount (`<media_mount>/.ext/<slug>`) déjà bindé dans /mnt/media du
     conteneur transcodeur. Idempotent (laissé monté). Retourne (ok, msg, rel_prefix) où
     rel_prefix est le chemin relatif au media_mount à préfixer au chemin source."""
-    from app.template_recreate import ssh_run
+    from app.host_ops import ssh_run
     host = node.get("host")
     mount = _mount(node).rstrip("/")
     if not host:
@@ -791,7 +791,7 @@ def register_routes(bp):
         old_abs = mount + "/" + path
         new_rel = (("/".join(path.split("/")[:-1]) + "/") if "/" in path else "") + new_name
         new_abs = mount + "/" + new_rel
-        from app.template_recreate import ssh_run
+        from app.host_ops import ssh_run
         rc, out, err = ssh_run(node["host"], "mv -n %s %s" % (shlex.quote(old_abs), shlex.quote(new_abs)), timeout=20)
         if rc != 0:
             return jsonify({"error": "renommage échoué : %s" % (err or out)[:200]}), 500
@@ -809,7 +809,7 @@ def register_routes(bp):
     @require_perm("media.manage")
     def media_props():
         from flask import request
-        from app.template_recreate import ssh_run
+        from app.host_ops import ssh_run
         node = {n["id"]: n for n in db_get_nodes()}.get(request.args.get("node_id", type=int))
         path = (request.args.get("path") or "").strip()
         if not node or not node.get("host") or not path:
