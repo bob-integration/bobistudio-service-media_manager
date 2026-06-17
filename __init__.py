@@ -1004,7 +1004,7 @@ def register_routes(bp):
     def media_transcode():
         import requests
         from flask import request
-        from app.proxmox import get_container_ip
+        from app.addressing import get_container_ip
         from app.database import db_add_alert
         d = request.json or {}
         vmid = d.get("transcoder_vmid"); path = (d.get("path") or "").strip(); preset = d.get("preset")
@@ -1033,7 +1033,7 @@ def register_routes(bp):
         import json as _j
         import requests
         from flask import request
-        from app.proxmox import get_container_ip
+        from app.addressing import get_container_ip
         from app.database import db_get_containers, db_get_nodes, db_add_alert
         d = request.json or {}
         sid = d.get("share_id"); vmid = d.get("transcoder_vmid")
