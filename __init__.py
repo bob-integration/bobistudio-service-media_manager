@@ -464,10 +464,10 @@ def _transfer(src_node, dest_node, rel):
     if ok:
         # sidecar XML best-effort (ne bloque pas si absent).
         _stream_copy(sh, src_abs + ".xml", dh, dest_abs + ".xml", timeout=120)
-        db_add_alert("Média transféré : %s → %s (%s)" % (src_node["name"], dest_node["name"], rel), "info")
+        db_add_alert("Média transféré : %s → %s (%s)" % (src_node["name"], dest_node["name"], rel), "info", kind="advisory")
     else:
         db_add_alert("Transfert média échoué (%s → %s, %s) : %s"
-                     % (src_node["name"], dest_node["name"], rel, msg), "error")
+                     % (src_node["name"], dest_node["name"], rel, msg), "error", kind="advisory")
     return ok
 
 
@@ -979,7 +979,7 @@ def register_routes(bp):
             ok, msg = _stream_local_to_node(local_abs, dest, dest_rel)
             db_add_alert("Transfert externe %s → %s (%s) : %s"
                          % (s["name"], dest["name"], dest_rel, "OK" if ok else msg),
-                         "info" if ok else "error")
+                         "info" if ok else "error", kind="advisory")
         threading.Thread(target=_run, daemon=True).start()
         return jsonify({"ok": True})
 
@@ -1021,7 +1021,7 @@ def register_routes(bp):
         except Exception as e:
             return jsonify({"error": "soumission échouée : %s" % e}), 502
         db_add_alert("Transcodage soumis (%s, %s) → transcodeur #%s" % (os.path.basename(path), preset, vmid),
-                     "info" if ok else "error")
+                     "info" if ok else "error", kind="advisory")
         return jsonify({"ok": ok}), (200 if ok else 502)
 
     # ── Transcodage Phase C.2 : source EXTERNE lue directement par le transcodeur ──
@@ -1065,5 +1065,5 @@ def register_routes(bp):
         except Exception as e:
             return jsonify({"error": "soumission échouée : %s" % e}), 502
         db_add_alert("Transcodage externe soumis (%s/%s, %s) → transcodeur #%s"
-                     % (s["name"], os.path.basename(rel), preset, vmid), "info" if sub_ok else "error")
+                     % (s["name"], os.path.basename(rel), preset, vmid), "info" if sub_ok else "error", kind="advisory")
         return jsonify({"ok": sub_ok}), (200 if sub_ok else 502)
