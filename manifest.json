@@ -6,5 +6,6 @@
   "version": "0.1.0",
   "order": 8,
   "settings_keys": {},
-  "description": "Gestionnaire de médias : vue à plat de tous les médias de tous les nœuds avec métadonnées riches (projet, container créateur, dates, timecode, format), bins virtuels et transfert inter-nœud. Interface dans Médias → Gestionnaire de Médias."
+  "description": "Gestionnaire de médias : vue à plat de tous les médias de tous les nœuds avec métadonnées riches (projet, container créateur, dates, timecode, format), bins virtuels et transfert inter-nœud. Interface dans Médias → Gestionnaire de Médias.",
+  "runtime": false
 }
