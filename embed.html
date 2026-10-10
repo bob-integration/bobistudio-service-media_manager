@@ -116,7 +116,14 @@
       // serveur entier, seulement les dossiers qui nous sont accordés.
       if(!DATA.shares.length) h+=`<div class="meta" style="padding:4px 6px">${_mmT('service.media_manager.no_share','Aucun dossier réseau accordé (Réglages → Médias → Stockage).')}</div>`;
       const byConn=new Map();
-      DATA.shares.forEach(s=>{ if(!byConn.has(s.conn_id)) byConn.set(s.conn_id,{name:s.conn_name||s.name,items:[]}); byConn.get(s.conn_id).items.push(s); });
+      // Champs serveur/chemin absents (serveur d'une version antérieure à la page) : on n'invente
+      // rien — chaque dossier reste à plat sous son nom complet plutôt qu'un « (racine) » faux.
+      const legacy=DATA.shares.some(s=>s.conn_id==null||s.path==null);
+      if(legacy){
+        DATA.shares.forEach(s=>{ const a=(VIEW.cat==='externe'&&VIEW.share_id===s.id);
+          h+=`<div class="mm-node ${a?'active':''}" onclick="mmSelectShare(${s.id})">📁 ${_esc(s.name)}</div>`; });
+      }
+      if(!legacy) DATA.shares.forEach(s=>{ if(!byConn.has(s.conn_id)) byConn.set(s.conn_id,{name:s.conn_name||s.name,items:[]}); byConn.get(s.conn_id).items.push(s); });
       byConn.forEach((c,cid)=>{
         const ck='conn'+cid, copen=EXP[ck]!==false;
         h+=`<div class="mm-node" onclick="mmToggleCat('${ck}')"><span class="mm-caret">${copen?'▾':'▸'}</span>🗄 ${_esc(c.name)}<span class="mm-cnt">${c.items.length}</span></div>`;
@@ -167,7 +174,7 @@
       const d=await (await fetch(`/api/media-manager/external/${sid}/list?path=${encodeURIComponent(path)}`)).json();
       if(d.error){ box.innerHTML=`<div style="padding:10px;color:var(--status-stopped-fg)">${_esc(d.error)}</div>`; return; }
       const sh=DATA.shares.find(x=>x.id===sid)||{};
-      const root=sh.label||(sh.path?sh.path.split('/').pop():(sh.conn_name||'/'));
+      const root=sh.label||(sh.path?sh.path.split('/').pop():(sh.path==null?(sh.name||'/'):(sh.conn_name||'/')));
       const segs=path?path.split('/'):[]; let acc=''; let crumb=`<a href="#" onclick="mmExtGoto('');return false">${_esc((sh.conn_name?sh.conn_name+' › ':'')+root)}</a>`;
       segs.forEach(s=>{ acc=acc?acc+'/'+s:s; const a=acc; crumb+=` / <a href="#" onclick="mmExtGoto('${_esc(a)}');return false">${_esc(s)}</a>`; });
       let h=`<div class="meta" style="padding:6px 10px">${crumb}</div><table style="width:100%;border-collapse:collapse;font-size:0.9em"><thead><tr>`
