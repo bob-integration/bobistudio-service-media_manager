@@ -70,5 +70,6 @@
   "service.media_manager.transfer_started": "Transfert lancé ({n})",
   "service.media_manager.utilisateur_smb": "Utilisateur (SMB)",
   "service.media_manager.utilisateurs_autorises": "Utilisateurs autorisés",
-  "service.media_manager.vue_a_plat_de_tous_les_medias_de_tous_le": "Vue à plat de tous les médias de tous les nœuds (métadonnées, bins, transfert). Interface dans Médias → Gestionnaire de Médias."
+  "service.media_manager.vue_a_plat_de_tous_les_medias_de_tous_le": "Vue à plat de tous les médias de tous les nœuds (métadonnées, bins, transfert). Interface dans Médias → Gestionnaire de Médias.",
+  "service.media_manager.partages_dans_stockage": "Les partages réseau (SMB / NFS) et les accès par dossier se règlent dans l'onglet <strong>Stockage</strong>."
 }

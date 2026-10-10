@@ -70,5 +70,6 @@
   "service.media_manager.transfer_started": "Transfer started ({n})",
   "service.media_manager.utilisateur_smb": "User (SMB)",
   "service.media_manager.utilisateurs_autorises": "Authorised users",
-  "service.media_manager.vue_a_plat_de_tous_les_medias_de_tous_le": "A flat view of every medium on every node (metadata, bins, transfer). The interface is under Media → Media Manager."
+  "service.media_manager.vue_a_plat_de_tous_les_medias_de_tous_le": "A flat view of every medium on every node (metadata, bins, transfer). The interface is under Media → Media Manager.",
+  "service.media_manager.partages_dans_stockage": "Network shares (SMB / NFS) and per-folder access are configured in the <strong>Storage</strong> tab."
 }
