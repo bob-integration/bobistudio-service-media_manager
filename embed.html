@@ -11,7 +11,10 @@
 .mm-node .mm-act { opacity:0; display:flex; gap:2px; }
 .mm-node:hover .mm-act { opacity:1; }
 .mm-caret { width:14px; display:inline-block; text-align:center; color:var(--text-muted); cursor:pointer; }
-.mm-children { margin-left:12px; }
+/* Enfants alignés SOUS le libellé du parent (flèche 14 px + marge), avec un filet de rattachement :
+   sans lui, un sous-élément moins indenté que l'icône de son parent semble hors du groupe. */
+.mm-children { margin-left:11px; padding-left:8px; border-left:1px solid var(--border-soft); }
+.mm-node .mm-sub { color:var(--text-muted); font-weight:400; font-size:0.85em; overflow:hidden; text-overflow:ellipsis; }
 .mm-main { border:1px solid var(--border); border-radius:8px; overflow:auto; max-height:560px; }
 #mm-ctx { position:fixed; z-index:500; background:var(--bg-card); border:1px solid var(--border); border-radius:8px;
   box-shadow:0 6px 24px rgba(0,0,0,.35); padding:4px; min-width:180px; display:none; font-size:0.9em; }
@@ -94,7 +97,9 @@
   // ── Sidebar (arbre) ──
   function nodeCount(cat, nid){ const arr = cat==='clips'?DATA.assets:DATA.playlists; return arr.filter(a=>nid==null||a.node_id===nid).length; }
   function catRow(cat, label, icon){
-    const open=EXP[cat], on=(VIEW.cat===cat && VIEW.node_id==null && VIEW.bin_id==null);
+    // Actif seulement quand c'est LA CATÉGORIE qui est choisie, pas l'un de ses enfants (sinon deux
+    // lignes en surbrillance, parent et enfant).
+    const open=EXP[cat], on=(VIEW.cat===cat && VIEW.node_id==null && VIEW.bin_id==null && VIEW.share_id==null && VIEW.conn_id==null);
     let h=`<div class="mm-node ${on?'active':''}" onclick="mmSelectCat('${cat}')">`
       + `<span class="mm-caret" onclick="event.stopPropagation();mmToggleCat('${cat}')">${open?'▾':'▸'}</span>${icon} ${label}`
       + (cat!=='bins'&&cat!=='externe'?`<span class="mm-cnt">${nodeCount(cat,null)}</span>`:'')+`</div>`;
@@ -107,9 +112,24 @@
       h+=binTreeHtml(null, 0);
       h+=`<div class="mm-node" onclick="mmCreateBin(null)" style="color:var(--text-muted)">${_mmT('service.media_manager.new_bin','＋ nouveau bin')}</div>`;
     } else if(cat==='externe'){
-      if(!DATA.shares.length) h+=`<div class="meta" style="padding:4px 6px">${_mmT('service.media_manager.no_share','Aucun partage (Réglages → Gestionnaire de Médias).')}</div>`;
-      DATA.shares.forEach(s=>{ const a=(VIEW.cat==='externe'&&VIEW.share_id===s.id);
-        h+=`<div class="mm-node ${a?'active':''}" onclick="mmSelectShare(${s.id})" title="${s.mounted?'monté':'non monté'}">🌐 ${_esc(s.name)}${s.mounted?'':' <span class="meta">⏏</span>'}</div>`; });
+      // Serveur → dossiers accordés. Le serveur n'est qu'un regroupement : on ne voit jamais un
+      // serveur entier, seulement les dossiers qui nous sont accordés.
+      if(!DATA.shares.length) h+=`<div class="meta" style="padding:4px 6px">${_mmT('service.media_manager.no_share','Aucun dossier réseau accordé (Réglages → Médias → Stockage).')}</div>`;
+      const byConn=new Map();
+      DATA.shares.forEach(s=>{ if(!byConn.has(s.conn_id)) byConn.set(s.conn_id,{name:s.conn_name||s.name,items:[]}); byConn.get(s.conn_id).items.push(s); });
+      byConn.forEach((c,cid)=>{
+        const ck='conn'+cid, copen=EXP[ck]!==false;
+        h+=`<div class="mm-node" onclick="mmToggleCat('${ck}')"><span class="mm-caret">${copen?'▾':'▸'}</span>🗄 ${_esc(c.name)}<span class="mm-cnt">${c.items.length}</span></div>`;
+        if(!copen) return;
+        h+='<div class="mm-children">';
+        c.items.forEach(s=>{ const a=(VIEW.cat==='externe'&&VIEW.share_id===s.id);
+          const leaf=s.label||(s.path?s.path.split('/').pop():_mmT('service.media_manager.ext_root','(racine)'));
+          const tip=(s.path?'/'+s.path:'/')+(s.project?' · '+s.project:'')+(s.mounted?'':' · '+_mmT('service.media_manager.ext_unmounted','non monté'));
+          h+=`<div class="mm-node ${a?'active':''}" onclick="mmSelectShare(${s.id})" title="${_esc(tip)}">📁 ${_esc(leaf)}`
+            +(s.project?` <span class="mm-sub">${_esc(s.project)}</span>`:'')
+            +(s.mounted?'':` <span class="mm-cnt" title="${_mmT('service.media_manager.ext_unmounted','non monté')}">⏏</span>`)+`</div>`; });
+        h+='</div>';
+      });
     }
     h+='</div>';
     return h;
@@ -131,9 +151,10 @@
   }
   function renderTree(){
     document.getElementById('mm-tree').innerHTML =
-      catRow('clips','Clips','🎬') + catRow('playlists','Playlists','🗂') + catRow('bins','Bins','📦') + catRow('externe','Externe','🌐');
+      catRow('clips','Clips','🎬') + catRow('playlists','Playlists','🗂') + catRow('bins','Bins','📦') + catRow('externe',_mmT('service.media_manager.cat_network','Serveurs réseau'),'🗄');
   }
-  window.mmToggleCat = function(cat){ EXP[cat]=!EXP[cat]; renderTree(); };
+  // Un serveur réseau (`conn<id>`) est OUVERT par défaut : `undefined` vaut ouvert, d'où le test.
+  window.mmToggleCat = function(cat){ EXP[cat] = cat.startsWith('conn') ? EXP[cat]===false : !EXP[cat]; renderTree(); };
   window.mmSelectCat = function(cat){ VIEW={cat,node_id:null,bin_id:null}; EXP[cat]=true; renderTree(); mmRender(); };
   window.mmSelectNode = function(cat,nid){ VIEW={cat,node_id:nid,bin_id:null}; renderTree(); mmRender(); };
   window.mmSelectBin = function(id){ VIEW={cat:'bins',node_id:null,bin_id:id}; renderTree(); mmRender(); };
@@ -145,7 +166,9 @@
     try{
       const d=await (await fetch(`/api/media-manager/external/${sid}/list?path=${encodeURIComponent(path)}`)).json();
       if(d.error){ box.innerHTML=`<div style="padding:10px;color:var(--status-stopped-fg)">${_esc(d.error)}</div>`; return; }
-      const segs=path?path.split('/'):[]; let acc=''; let crumb=`<a href="#" onclick="mmExtGoto('');return false">/</a>`;
+      const sh=DATA.shares.find(x=>x.id===sid)||{};
+      const root=sh.label||(sh.path?sh.path.split('/').pop():(sh.conn_name||'/'));
+      const segs=path?path.split('/'):[]; let acc=''; let crumb=`<a href="#" onclick="mmExtGoto('');return false">${_esc((sh.conn_name?sh.conn_name+' › ':'')+root)}</a>`;
       segs.forEach(s=>{ acc=acc?acc+'/'+s:s; const a=acc; crumb+=` / <a href="#" onclick="mmExtGoto('${_esc(a)}');return false">${_esc(s)}</a>`; });
       let h=`<div class="meta" style="padding:6px 10px">${crumb}</div><table style="width:100%;border-collapse:collapse;font-size:0.9em"><thead><tr>`
         +`<th style="text-align:left;padding:6px 10px">${_mmT('service.media_manager.col_name','Nom')}</th><th style="text-align:left;padding:6px 10px">${_mmT('service.media_manager.col_type','Type')}</th><th style="text-align:left;padding:6px 10px">Taille</th><th style="text-align:left;padding:6px 10px">Date</th></tr></thead><tbody>`;
@@ -176,7 +199,7 @@
   window.mmSort = function(k){ if(SORT.key===k)SORT.dir=-SORT.dir; else {SORT.key=k;SORT.dir=1;} mmRender(); };
   window.mmToggleSel = function(k,on){ if(on)SEL.add(k); else SEL.delete(k); };
   window.mmRender = function(){
-    if(VIEW.cat==='externe'){ if(VIEW.share_id!=null) mmRenderExternal(); else document.getElementById('mm-list').innerHTML='<div style="padding:10px" class="meta">' + _mmT('service.media_manager.pick_external','Sélectionne un partage externe.') + '</div>'; document.getElementById('mm-count').textContent=''; return; }
+    if(VIEW.cat==='externe'){ if(VIEW.share_id!=null) mmRenderExternal(); else document.getElementById('mm-list').innerHTML='<div style="padding:10px" class="meta">' + _mmT('service.media_manager.pick_external','Sélectionne un dossier réseau.') + '</div>'; document.getElementById('mm-count').textContent=''; return; }
     const q=(document.getElementById('mm-search').value||'').toLowerCase();
     let rows=currentItems().filter(a=>!q||(a.name+' '+(a.project||'')+' '+(a.container||'')+' '+a.node).toLowerCase().includes(q));
     rows.sort((a,b)=>{ const va=a[SORT.key]??'', vb=b[SORT.key]??''; if(va<vb)return -SORT.dir; if(va>vb)return SORT.dir; return 0; });

@@ -43,14 +43,14 @@
   "service.media_manager.no_meta": "no metadata",
   "service.media_manager.no_node": "(no node)",
   "service.media_manager.no_other_node": "(no other node)",
-  "service.media_manager.no_share": "No share (Settings → Media Manager).",
+  "service.media_manager.no_share": "No network folder granted (Settings → Media → Storage).",
   "service.media_manager.nom": "Name",
   "service.media_manager.options_mount": "Mount options",
   "service.media_manager.ouvrir_le_gestionnaire_de_medias": "Open the Media Manager",
   "service.media_manager.partages_montes_sur_l_orchestrateur_navi": "Shares mounted on the orchestrator, browsable under the “External” tab. Access is filtered by authorised <strong>users and/or projects</strong> (empty = open to every user holding “Media management”). Host prerequisites: <code>cifs-utils</code> / <code>nfs-common</code>.",
   "service.media_manager.pick_bin_first": "Select a bin in the tree first",
   "service.media_manager.pick_category": "Select a category.",
-  "service.media_manager.pick_external": "Select an external share.",
+  "service.media_manager.pick_external": "Pick a network folder.",
   "service.media_manager.pick_items_node": "Select items and a target node",
   "service.media_manager.point_de_montage": "Mount point",
   "service.media_manager.projets_autorises": "Authorised projects",
@@ -71,5 +71,8 @@
   "service.media_manager.utilisateur_smb": "User (SMB)",
   "service.media_manager.utilisateurs_autorises": "Authorised users",
   "service.media_manager.vue_a_plat_de_tous_les_medias_de_tous_le": "A flat view of every medium on every node (metadata, bins, transfer). The interface is under Media → Media Manager.",
-  "service.media_manager.partages_dans_stockage": "Network shares (SMB / NFS) and per-folder access are configured in the <strong>Storage</strong> tab."
+  "service.media_manager.partages_dans_stockage": "Network shares (SMB / NFS) and per-folder access are configured in the <strong>Storage</strong> tab.",
+  "service.media_manager.cat_network": "Network servers",
+  "service.media_manager.ext_root": "(root)",
+  "service.media_manager.ext_unmounted": "not mounted"
 }

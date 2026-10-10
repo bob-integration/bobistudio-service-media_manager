@@ -43,14 +43,14 @@
   "service.media_manager.no_meta": "pas de métadonnées",
   "service.media_manager.no_node": "(aucun nœud)",
   "service.media_manager.no_other_node": "(aucun autre nœud)",
-  "service.media_manager.no_share": "Aucun partage (Réglages → Gestionnaire de Médias).",
+  "service.media_manager.no_share": "Aucun dossier réseau accordé (Réglages → Médias → Stockage).",
   "service.media_manager.nom": "Nom",
   "service.media_manager.options_mount": "Options mount",
   "service.media_manager.ouvrir_le_gestionnaire_de_medias": "Ouvrir le Gestionnaire de Médias",
   "service.media_manager.partages_montes_sur_l_orchestrateur_navi": "Partages montés sur l'orchestrateur, navigables dans l'onglet « Externe ». L'accès est filtré par <strong>utilisateurs et/ou projets</strong> autorisés (vide = ouvert à tous les utilisateurs ayant « Gestion des médias »). Prérequis hôte : <code>cifs-utils</code> / <code>nfs-common</code>.",
   "service.media_manager.pick_bin_first": "Sélectionne d'abord un bin dans l'arbre",
   "service.media_manager.pick_category": "Sélectionnez une catégorie.",
-  "service.media_manager.pick_external": "Sélectionne un partage externe.",
+  "service.media_manager.pick_external": "Sélectionne un dossier réseau.",
   "service.media_manager.pick_items_node": "Sélectionne des éléments et un nœud cible",
   "service.media_manager.point_de_montage": "Point de montage",
   "service.media_manager.projets_autorises": "Projets autorisés",
@@ -71,5 +71,8 @@
   "service.media_manager.utilisateur_smb": "Utilisateur (SMB)",
   "service.media_manager.utilisateurs_autorises": "Utilisateurs autorisés",
   "service.media_manager.vue_a_plat_de_tous_les_medias_de_tous_le": "Vue à plat de tous les médias de tous les nœuds (métadonnées, bins, transfert). Interface dans Médias → Gestionnaire de Médias.",
-  "service.media_manager.partages_dans_stockage": "Les partages réseau (SMB / NFS) et les accès par dossier se règlent dans l'onglet <strong>Stockage</strong>."
+  "service.media_manager.partages_dans_stockage": "Les partages réseau (SMB / NFS) et les accès par dossier se règlent dans l'onglet <strong>Stockage</strong>.",
+  "service.media_manager.cat_network": "Serveurs réseau",
+  "service.media_manager.ext_root": "(racine)",
+  "service.media_manager.ext_unmounted": "non monté"
 }

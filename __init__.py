@@ -693,6 +693,8 @@ def register_routes(bp):
         except ImportError:
             folders = []
         return jsonify({"shares": [{"id": f["id"], "name": f["name"], "type": f["type"],
+                                    "conn_id": f["conn_id"], "conn_name": f["conn_name"],
+                                    "path": f["path"], "label": f["label"],
                                     "project": f["project"], "mounted": f["mounted"]} for f in folders]})
 
     @bp.route("/api/media-manager/external/<int:sid>/list", methods=["GET"])
