@@ -74,5 +74,15 @@
   "service.media_manager.partages_dans_stockage": "Les partages réseau (SMB / NFS) et les accès par dossier se règlent dans l'onglet <strong>Stockage</strong>.",
   "service.media_manager.cat_network": "Serveurs réseau",
   "service.media_manager.ext_root": "(racine)",
-  "service.media_manager.ext_unmounted": "non monté"
+  "service.media_manager.ext_unmounted": "non monté",
+  "service.media_manager.send": "Envoyer",
+  "service.media_manager.send_tip": "Player ou Images fixes démarrés auxquels vous avez accès",
+  "service.media_manager.send_none": "(aucun Player ni Images fixes démarré)",
+  "service.media_manager.send_load": "charger",
+  "service.media_manager.send_playlist": "+ playlist",
+  "service.media_manager.send_show": "afficher",
+  "service.media_manager.send_missing": "sans copie accessible : {n}",
+  "service.media_manager.send_done": "Envoyé ({n})",
+  "service.media_manager.send_pick": "Sélectionnez des clips et une destination",
+  "service.media_manager.ctx_send": "Envoyer vers ▸"
 }

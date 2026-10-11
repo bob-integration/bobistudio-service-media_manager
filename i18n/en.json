@@ -74,5 +74,15 @@
   "service.media_manager.partages_dans_stockage": "Network shares (SMB / NFS) and per-folder access are configured in the <strong>Storage</strong> tab.",
   "service.media_manager.cat_network": "Network servers",
   "service.media_manager.ext_root": "(root)",
-  "service.media_manager.ext_unmounted": "not mounted"
+  "service.media_manager.ext_unmounted": "not mounted",
+  "service.media_manager.send": "Send",
+  "service.media_manager.send_tip": "Running Players or Stills you have access to",
+  "service.media_manager.send_none": "(no Player or Stills running)",
+  "service.media_manager.send_load": "load",
+  "service.media_manager.send_playlist": "+ playlist",
+  "service.media_manager.send_show": "show",
+  "service.media_manager.send_missing": "no reachable copy: {n}",
+  "service.media_manager.send_done": "Sent ({n})",
+  "service.media_manager.send_pick": "Select clips and a destination",
+  "service.media_manager.ctx_send": "Send to ▸"
 }

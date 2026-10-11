@@ -36,6 +36,8 @@
     <button class="btn" onclick="mmAddSel()" data-i18n-title="service.media_manager.add_bin_tip" title="Ajouter la sélection au bin sélectionné" data-i18n="service.media_manager.add_bin">+ Bin</button>
     <select id="mm-xfer-target" style="max-width:160px"></select>
     <button class="btn btn-blue" onclick="mmTransfer()" data-i18n="service.media_manager.transfer">Transférer</button>
+    <select id="mm-send-target" style="max-width:220px" data-i18n-title="service.media_manager.send_tip" title="Player ou Images fixes démarrés auxquels vous avez accès"></select>
+    <button class="btn" onclick="mmSendSel()" data-i18n="service.media_manager.send">Envoyer</button>
     <button class="btn" onclick="mmReindex()" data-i18n-title="service.media_manager.reindex_tip" title="Vide l'index ; reconstruit depuis les sidecars" data-i18n="service.media_manager.reindex">Réindexer</button>
     <button class="btn" onclick="mmLoad()" data-i18n="service.media_manager.refresh">Rafraîchir</button>
   </div>
@@ -89,6 +91,11 @@
       DATA.assets=DATA.assets||[]; DATA.playlists=DATA.playlists||[]; DATA.nodes=DATA.nodes||[]; DATA.bins=DATA.bins||[];
       try { DATA.shares = (await (await fetch('/api/media-manager/external')).json()).shares || []; } catch(e){ DATA.shares=[]; }
       try { const t = await (await fetch('/api/media-manager/transcoders')).json(); DATA.transcoders=t.transcoders||[]; DATA.presets=t.presets||[]; } catch(e){ DATA.transcoders=[]; DATA.presets=[]; }
+      // « Envoyer vers » : Player / Images fixes DÉMARRÉS et pilotables par l'utilisateur (base des médias).
+      try { DATA.sendTargets = (await (await fetch('/api/media/send_targets')).json()).targets || []; } catch(e){ DATA.sendTargets=[]; }
+      document.getElementById('mm-send-target').innerHTML = DATA.sendTargets.length
+        ? DATA.sendTargets.flatMap(t=>t.actions.map(a=>`<option value="${t.vmid}|${a}">${_esc(_sendLabel(t,a))}</option>`)).join('')
+        : ('<option value="">' + _mmT('service.media_manager.send_none','(aucun Player ni Images fixes démarré)') + '</option>');
       document.getElementById('mm-xfer-target').innerHTML = DATA.nodes.length ? DATA.nodes.map(n=>`<option value="${n.id}">→ ${_esc(n.name)}</option>`).join('') : ('<option value="">' + _mmT('service.media_manager.no_node','(aucun nœud)') + '</option>');
       renderTree(); mmRender();
     } catch(e){ document.getElementById('mm-list').textContent=_mmT('service.media_manager.error','Erreur.'); }
@@ -256,6 +263,25 @@
     const j=await r.json().catch(()=>({})); (window.mxlToast||alert)(r.ok?_mmT('service.media_manager.transfer_started','Transfert lancé ({n})').replace('{n}', j.count):(j.error||_mmT('service.media_manager.fail','échec')), r.ok?'info':'error');
     SEL.clear(); mmRender();
   };
+  // ── Envoyer vers un Player / Images fixes (base des médias : /api/media/send) ──
+  function _sendLabel(t, a){
+    const act = {load:_mmT('service.media_manager.send_load','charger'), playlist:_mmT('service.media_manager.send_playlist','+ playlist'),
+                 show:_mmT('service.media_manager.send_show','afficher')}[a] || a;
+    return '→ ' + (t.hostname || ('#' + t.vmid)) + ' : ' + act;
+  }
+  async function _send(vmid, action, items){
+    const r=await fetch('/api/media/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({vmid, action, items})});
+    const j=await r.json().catch(()=>({}));
+    const miss=(j.missing||[]).length ? ' — ' + _mmT('service.media_manager.send_missing','sans copie accessible : {n}').replace('{n}', j.missing.slice(0,3).join(', ')) : '';
+    (window.mxlToast||alert)(r.ok ? _mmT('service.media_manager.send_done','Envoyé ({n})').replace('{n}', j.sent) + miss : (j.error||_mmT('service.media_manager.fail','échec')), r.ok ? (miss?'warning':'info') : 'error');
+  }
+  window.mmSendSel = async function(){
+    const v=document.getElementById('mm-send-target').value; const items=selItems().filter(i=>i.kind==='clip');
+    if(!v||!items.length){ (window.mxlToast||alert)(_mmT('service.media_manager.send_pick','Sélectionnez des clips et une destination'),'warning'); return; }
+    const [vmid, action]=v.split('|'); await _send(+vmid, action, items);
+  };
+  window.mmCtxSend = async function(vmid, action, node_id, path){ ctx.style.display='none'; await _send(vmid, action, [{node_id, path}]); };
+
   window.mmReindex = async function(){ try{await fetch('/api/media-manager/reindex',{method:'POST'});}catch(e){} mmLoad(); };
 
   // ── Menu contextuel ──
@@ -295,6 +321,8 @@
       + `<div class="it" onclick="mmCtxProps(${node_id},'${_esc(path)}')">${_mmT('service.media_manager.ctx_props','Propriétés…')}</div>`
       + `<div class="it has-sub">${_mmT('service.media_manager.ctx_copy','Copier vers ▸')}<div class="sub">${nodesSub}</div></div>`
       + transHtml
+      + (kind==='clip' && (DATA.sendTargets||[]).length ? `<div class="it has-sub">${_mmT('service.media_manager.ctx_send','Envoyer vers ▸')}<div class="sub">${
+          DATA.sendTargets.flatMap(t=>t.actions.map(a=>`<div class="it" onclick="mmCtxSend(${t.vmid},'${a}',${node_id},'${_esc(path)}')">${_esc(_sendLabel(t,a))}</div>`)).join('')}</div></div>` : '')
       + (VIEW.cat==='bins'&&VIEW.bin_id!=null?`<div class="it" onclick="mmCtxAddBin(${node_id},'${_esc(path)}','${kind}')">${_mmT('service.media_manager.ctx_add_bin','Ajouter au bin courant')}</div>`:'');
     ctx.style.left=Math.min(e.clientX, innerWidth-200)+'px'; ctx.style.top=Math.min(e.clientY, innerHeight-160)+'px'; ctx.style.display='block';
   });
