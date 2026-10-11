@@ -1,355 +1,121 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- Partiel Gestionnaire de Médias (MAM) : sidebar arbre 4 catégories + liste + menu contextuel.
+<!-- Gestionnaire de Médias : la BASE DES MÉDIAS (app/media_registry.py) dans la bibliothèque commune
+     (static/js/media_library.js), en vue GLOBALE — tous les médias, où qu'ils soient. Le Gestionnaire
+     y ajoute ses actions : envoyer vers un Player / des Images fixes, copier vers un nœud (copie
+     vérifiée), transcoder, importer un fichier de serveur réseau vers un nœud, onglet Playlists.
      N'auto-charge PAS : l'appelant invoque window.mmLoad(). -->
 <style>
-.mm-cols { display:grid; grid-template-columns:minmax(220px,260px) 1fr; gap:14px; align-items:start; margin-top:10px; }
-.mm-side { border:1px solid var(--border-soft); border-radius:6px; padding:6px; max-height:560px; overflow:auto; font-size:0.92em; }
-.mm-node { display:flex; align-items:center; gap:4px; padding:3px 4px; border-radius:4px; cursor:pointer; white-space:nowrap; }
-.mm-node:hover { background:var(--bg-hover, var(--border-soft)); }
-.mm-node.active { background:var(--bg-selected); font-weight:600; }
-.mm-node .mm-cnt { color:var(--text-muted); font-weight:400; font-size:0.85em; margin-left:auto; }
-.mm-node .mm-act { opacity:0; display:flex; gap:2px; }
-.mm-node:hover .mm-act { opacity:1; }
-.mm-caret { width:14px; display:inline-block; text-align:center; color:var(--text-muted); cursor:pointer; }
-/* Enfants alignés SOUS le libellé du parent (flèche 14 px + marge), avec un filet de rattachement :
-   sans lui, un sous-élément moins indenté que l'icône de son parent semble hors du groupe. */
-.mm-children { margin-left:11px; padding-left:8px; border-left:1px solid var(--border-soft); }
-.mm-node .mm-sub { color:var(--text-muted); font-weight:400; font-size:0.85em; overflow:hidden; text-overflow:ellipsis; }
-.mm-main { border:1px solid var(--border); border-radius:8px; overflow:auto; max-height:560px; }
-#mm-ctx { position:fixed; z-index:500; background:var(--bg-card); border:1px solid var(--border); border-radius:8px;
-  box-shadow:0 6px 24px rgba(0,0,0,.35); padding:4px; min-width:180px; display:none; font-size:0.9em; }
-#mm-ctx .it { padding:6px 10px; border-radius:4px; cursor:pointer; white-space:nowrap; position:relative; }
-#mm-ctx .it:hover { background:var(--bg-hover, var(--border-soft)); }
-#mm-ctx .sub { position:absolute; left:100%; top:0; display:none; background:var(--bg-card); border:1px solid var(--border);
-  border-radius:8px; padding:4px; min-width:160px; box-shadow:0 6px 24px rgba(0,0,0,.35); }
-#mm-ctx .it.has-sub:hover > .sub { display:block; }
-#mm-props { position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:600; display:none; align-items:center; justify-content:center; }
-#mm-props .box { background:var(--bg-card); border:1px solid var(--border); border-radius:10px; padding:16px; max-width:680px; width:90%; max-height:80vh; overflow:auto; }
-#mm-props pre { background:var(--bg); border:1px solid var(--border-soft); border-radius:6px; padding:8px; overflow:auto; font-size:0.82em; }
+#mm-embed { display:flex; flex-direction:column; gap:10px; margin-top:10px; }
+.mm-tools { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.mm-tools .meta { margin-right:auto; }
 </style>
 
 <div id="mm-embed">
-  <div class="row" style="gap:var(--space-3); align-items:center; flex-wrap:wrap; margin:8px 0">
-    <input id="mm-search" data-i18n-ph="service.media_manager.search_ph" placeholder="Rechercher…" style="max-width:240px" oninput="mmRender()">
-    <span id="mm-count" class="meta"></span>
-    <span style="flex:1"></span>
-    <button class="btn" onclick="mmAddSel()" data-i18n-title="service.media_manager.add_bin_tip" title="Ajouter la sélection au bin sélectionné" data-i18n="service.media_manager.add_bin">+ Bin</button>
-    <select id="mm-xfer-target" style="max-width:160px"></select>
-    <button class="btn btn-blue" onclick="mmTransfer()" data-i18n="service.media_manager.transfer">Transférer</button>
-    <select id="mm-send-target" style="max-width:220px" data-i18n-title="service.media_manager.send_tip" title="Player ou Images fixes démarrés auxquels vous avez accès"></select>
-    <button class="btn" onclick="mmSendSel()" data-i18n="service.media_manager.send">Envoyer</button>
-    <button class="btn" onclick="mmReindex()" data-i18n-title="service.media_manager.reindex_tip" title="Vide l'index ; reconstruit depuis les sidecars" data-i18n="service.media_manager.reindex">Réindexer</button>
-    <button class="btn" onclick="mmLoad()" data-i18n="service.media_manager.refresh">Rafraîchir</button>
+  <div class="mm-tools">
+    <span class="meta" data-i18n="service.media_manager.lead">Tous les médias de la base, où qu'ils soient. Cochez des médias pour agir sur la sélection ; « ⋯ » pour les actions d'un média.</span>
+    <button class="btn" type="button" id="mm-scan" data-i18n="service.media_manager.scan">Analyser les volumes</button>
+    <a class="btn" href="/settings#media_registry" data-i18n="service.media_manager.integrity">Intégrité et réglages…</a>
   </div>
-
-  <div class="mm-cols">
-    <div class="mm-side" id="mm-tree" data-i18n="service.media_manager.loading">Chargement…</div>
-    <div class="mm-main"><div id="mm-list" class="meta" style="padding:6px" data-i18n="service.media_manager.pick_category">Sélectionnez une catégorie.</div></div>
-  </div>
+  <div id="mm-lib"></div>
 </div>
 
-<!-- Menu contextuel + dialogue propriétés -->
-<div id="mm-ctx"></div>
-<div id="mm-props"><div class="box"><div id="mm-props-body"></div>
-  <div style="text-align:right; margin-top:10px"><button class="btn" onclick="document.getElementById('mm-props').style.display='none'" data-i18n="service.media_manager.close">Fermer</button></div></div></div>
-
 <script>
-  // i18n (catalogue service.media_manager.*). Repli sur le français du 2e argument : `window.t`
-  // rend la clé brute quand elle manque, l'écrire afficherait son nom à l'écran.
-  const _mmT = (k, repli) => {
-    const v = window.t ? window.t(k) : k;
-    return (v && v !== k) ? v : (repli !== undefined ? repli : k);
-  };
-  function _mmApplyI18n(root) {
-    if (!window.t) return;
-    (root || document).querySelectorAll('[data-i18n]').forEach(n => { n.textContent = _mmT(n.dataset.i18n, n.textContent); });
-    (root || document).querySelectorAll('[data-i18n-title]').forEach(n => { n.title = _mmT(n.dataset.i18nTitle, n.title); });
-    (root || document).querySelectorAll('[data-i18n-ph]').forEach(n => { n.placeholder = _mmT(n.dataset.i18nPh, n.placeholder); });
+(function(){
+  const _mmT = (k, repli) => { const v = window.t ? window.t(k) : k; return (v && v !== k) ? v : (repli !== undefined ? repli : k); };
+  function _applyI18n(root){
+    root.querySelectorAll('[data-i18n]').forEach(n => { n.textContent = _mmT(n.dataset.i18n, n.textContent); });
   }
-(function () {
-  if (window._mmInit) return; window._mmInit = true;
-  let DATA = {assets:[], playlists:[], nodes:[], bins:[], shares:[], transcoders:[], presets:[]};
-  let VIEW = {cat:'clips', node_id:null, bin_id:null, share_id:null, ext_path:''};   // sélection sidebar
-  let SEL = new Set(), SORT = {key:'mtime', dir:-1}, EXP = {clips:true, playlists:false, bins:true};
-  const _key = a => a.kind + '|' + a.node_id + '|' + a.path;
-  function _fmtSize(n){ if(n==null)return''; const u=['o','Ko','Mo','Go','To'];let i=0,v=n;while(v>=1024&&i<u.length-1){v/=1024;i++;}return (i?v.toFixed(1):v)+' '+u[i]; }
-  function _fmtDate(t){ if(!t)return''; return new Date(t*1000).toLocaleString(); }
-  function _fmtDur(s){ if(!s)return''; s=Math.round(s); const h=(s/3600|0),m=((s%3600)/60|0),x=s%60; return (h?String(h).padStart(2,'0')+':':'')+String(m).padStart(2,'0')+':'+String(x).padStart(2,'0'); }
-  function _esc(s){ return window.escapeHtml ? escapeHtml(s==null?'':s) : String(s==null?'':s); }
-  function _info(a){ if(a.kind==='playlist') return (a.items||0)+' clip(s)'; const f=a.format||{}; return (f.width?`${f.width}×${f.height} ${f.fps||''}p ${f.codec||''} · `:'')+_fmtDur(a.duration); }
+  const toast = (m, k) => (window.mxlToast ? window.mxlToast(m, k) : console.log(m));
+  let ML = null;
+  const CTX = {nodes:[], targets:[], transcoders:[], presets:[]};
 
-  // ── bins : arbre + descendants ──
-  function binChildren(pid){ return DATA.bins.filter(b=>(b.parent_id==null?null:b.parent_id)===pid); }
-  function binDescendants(id){ const out=new Set([id]); const stk=[id]; while(stk.length){ const x=stk.pop(); DATA.bins.filter(b=>b.parent_id===x).forEach(b=>{out.add(b.id);stk.push(b.id);}); } return out; }
-  function binById(id){ return DATA.bins.find(b=>b.id===id); }
-
-  window.mmLoad = async function () {
-    _mmApplyI18n(document.getElementById('mm-root') || document);
-    document.getElementById('mm-list').textContent=_mmT('service.media_manager.loading','Chargement…');
-    try {
-      DATA = await (await fetch('/api/media-manager/assets')).json();
-      DATA.assets=DATA.assets||[]; DATA.playlists=DATA.playlists||[]; DATA.nodes=DATA.nodes||[]; DATA.bins=DATA.bins||[];
-      try { DATA.shares = (await (await fetch('/api/media-manager/external')).json()).shares || []; } catch(e){ DATA.shares=[]; }
-      try { const t = await (await fetch('/api/media-manager/transcoders')).json(); DATA.transcoders=t.transcoders||[]; DATA.presets=t.presets||[]; } catch(e){ DATA.transcoders=[]; DATA.presets=[]; }
-      // « Envoyer vers » : Player / Images fixes DÉMARRÉS et pilotables par l'utilisateur (base des médias).
-      try { DATA.sendTargets = (await (await fetch('/api/media/send_targets')).json()).targets || []; } catch(e){ DATA.sendTargets=[]; }
-      document.getElementById('mm-send-target').innerHTML = DATA.sendTargets.length
-        ? DATA.sendTargets.flatMap(t=>t.actions.map(a=>`<option value="${t.vmid}|${a}">${_esc(_sendLabel(t,a))}</option>`)).join('')
-        : ('<option value="">' + _mmT('service.media_manager.send_none','(aucun Player ni Images fixes démarré)') + '</option>');
-      document.getElementById('mm-xfer-target').innerHTML = DATA.nodes.length ? DATA.nodes.map(n=>`<option value="${n.id}">→ ${_esc(n.name)}</option>`).join('') : ('<option value="">' + _mmT('service.media_manager.no_node','(aucun nœud)') + '</option>');
-      renderTree(); mmRender();
-    } catch(e){ document.getElementById('mm-list').textContent=_mmT('service.media_manager.error','Erreur.'); }
-  };
-
-  // ── Sidebar (arbre) ──
-  function nodeCount(cat, nid){ const arr = cat==='clips'?DATA.assets:DATA.playlists; return arr.filter(a=>nid==null||a.node_id===nid).length; }
-  function catRow(cat, label, icon){
-    // Actif seulement quand c'est LA CATÉGORIE qui est choisie, pas l'un de ses enfants (sinon deux
-    // lignes en surbrillance, parent et enfant).
-    const open=EXP[cat], on=(VIEW.cat===cat && VIEW.node_id==null && VIEW.bin_id==null && VIEW.share_id==null && VIEW.conn_id==null);
-    let h=`<div class="mm-node ${on?'active':''}" onclick="mmSelectCat('${cat}')">`
-      + `<span class="mm-caret" onclick="event.stopPropagation();mmToggleCat('${cat}')">${open?'▾':'▸'}</span>${icon} ${label}`
-      + (cat!=='bins'&&cat!=='externe'?`<span class="mm-cnt">${nodeCount(cat,null)}</span>`:'')+`</div>`;
-    if(!open) return h;
-    h+='<div class="mm-children">';
-    if(cat==='clips'||cat==='playlists'){
-      DATA.nodes.forEach(n=>{ const a=(VIEW.cat===cat&&VIEW.node_id===n.id);
-        h+=`<div class="mm-node ${a?'active':''}" onclick="mmSelectNode('${cat}',${n.id})">🖥 ${_esc(n.name)}<span class="mm-cnt">${nodeCount(cat,n.id)}</span></div>`; });
-    } else if(cat==='bins'){
-      h+=binTreeHtml(null, 0);
-      h+=`<div class="mm-node" onclick="mmCreateBin(null)" style="color:var(--text-muted)">${_mmT('service.media_manager.new_bin','＋ nouveau bin')}</div>`;
-    } else if(cat==='externe'){
-      // Serveur → dossiers accordés. Le serveur n'est qu'un regroupement : on ne voit jamais un
-      // serveur entier, seulement les dossiers qui nous sont accordés.
-      if(!DATA.shares.length) h+=`<div class="meta" style="padding:4px 6px">${_mmT('service.media_manager.no_share','Aucun dossier réseau accordé (Réglages → Médias → Stockage).')}</div>`;
-      const byConn=new Map();
-      // Champs serveur/chemin absents (serveur d'une version antérieure à la page) : on n'invente
-      // rien — chaque dossier reste à plat sous son nom complet plutôt qu'un « (racine) » faux.
-      const legacy=DATA.shares.some(s=>s.conn_id==null||s.path==null);
-      if(legacy){
-        DATA.shares.forEach(s=>{ const a=(VIEW.cat==='externe'&&VIEW.share_id===s.id);
-          h+=`<div class="mm-node ${a?'active':''}" onclick="mmSelectShare(${s.id})">📁 ${_esc(s.name)}</div>`; });
-      }
-      if(!legacy) DATA.shares.forEach(s=>{ if(!byConn.has(s.conn_id)) byConn.set(s.conn_id,{name:s.conn_name||s.name,items:[]}); byConn.get(s.conn_id).items.push(s); });
-      byConn.forEach((c,cid)=>{
-        const ck='conn'+cid, copen=EXP[ck]!==false;
-        h+=`<div class="mm-node" onclick="mmToggleCat('${ck}')"><span class="mm-caret">${copen?'▾':'▸'}</span>🗄 ${_esc(c.name)}<span class="mm-cnt">${c.items.length}</span></div>`;
-        if(!copen) return;
-        h+='<div class="mm-children">';
-        c.items.forEach(s=>{ const a=(VIEW.cat==='externe'&&VIEW.share_id===s.id);
-          const leaf=s.label||(s.path?s.path.split('/').pop():_mmT('service.media_manager.ext_root','(racine)'));
-          const tip=(s.path?'/'+s.path:'/')+(s.project?' · '+s.project:'')+(s.mounted?'':' · '+_mmT('service.media_manager.ext_unmounted','non monté'));
-          h+=`<div class="mm-node ${a?'active':''}" onclick="mmSelectShare(${s.id})" title="${_esc(tip)}">📁 ${_esc(leaf)}`
-            +(s.project?` <span class="mm-sub">${_esc(s.project)}</span>`:'')
-            +(s.mounted?'':` <span class="mm-cnt" title="${_mmT('service.media_manager.ext_unmounted','non monté')}">⏏</span>`)+`</div>`; });
-        h+='</div>';
-      });
-    }
-    h+='</div>';
-    return h;
+  async function loadContext(){
+    try{ const d = await (await fetch('/api/media/search_fields')).json(); CTX.nodes = d.nodes || []; }catch(e){ CTX.nodes = []; }
+    try{ CTX.targets = (await (await fetch('/api/media/send_targets')).json()).targets || []; }catch(e){ CTX.targets = []; }
+    try{ const t = await (await fetch('/api/media-manager/transcoders')).json(); CTX.presets = t.presets || []; }catch(e){ CTX.presets = []; }
+    CTX.transcoders = CTX.targets.filter(t => t.type === 'transcoder');
   }
-  function binTreeHtml(pid, depth){
-    let h='';
-    DATA.bins.filter(b=>(b.parent_id==null?null:b.parent_id)===pid).sort((a,b)=>a.name.localeCompare(b.name)).forEach(b=>{
-      const a=(VIEW.cat==='bins'&&VIEW.bin_id===b.id);
-      h+=`<div class="mm-node ${a?'active':''}" onclick="mmSelectBin(${b.id})">📦 ${_esc(b.name)}`
-        + `<span class="mm-act">`
-        + `<a href="#" title="${_mmT('service.media_manager.subbin','Sous-bin')}" onclick="event.stopPropagation();mmCreateBin(${b.id});return false">＋</a>`
-        + `<a href="#" title="${_mmT('service.media_manager.rename','Renommer')}" onclick="event.stopPropagation();mmRenameBin(${b.id});return false">✎</a>`
-        + `<a href="#" title="${_mmT('service.media_manager.move','Déplacer')}" onclick="event.stopPropagation();mmMoveBin(${b.id});return false">⇄</a>`
-        + `<a href="#" title="${_mmT('service.media_manager.delete','Supprimer')}" onclick="event.stopPropagation();mmDeleteBin(${b.id});return false">🗑</a></span>`
-        + `<span class="mm-cnt">${b.count||0}</span></div>`;
-      h+=`<div class="mm-children">${binTreeHtml(b.id, depth+1)}</div>`;
+  const actLabel = a => ({load:_mmT('service.media_manager.send_load','charger'), playlist:_mmT('service.media_manager.send_playlist','+ playlist'),
+                          show:_mmT('service.media_manager.send_show','afficher')})[a] || a;
+
+  async function send(ids, t, action, params){
+    const r = await ML.regCall('POST', '/api/media/send', {vmid:t.vmid, action, asset_ids:ids, params});
+    if(!r) return;
+    const miss = (r.missing || []).length ? ' — ' + _mmT('service.media_manager.send_missing','sans copie accessible : {n}').replace('{n}', r.missing.slice(0, 3).join(', ')) : '';
+    toast(_mmT('service.media_manager.send_done','Envoyé ({n})').replace('{n}', r.sent) + miss, miss ? 'warning' : 'info');
+  }
+  async function copyTo(ids, node){
+    if(!await ML.regCall('POST', '/api/media/copy', {asset_ids:ids, node_id:node.id})) return;
+    toast(_mmT('service.media_manager.copy_start','Copie vers {n} : vérifiée à l\'arrivée…').replace('{n}', node.name), 'info');
+    const res = await ML.waitJob(); if(!res) return;
+    const nerr = Object.keys(res.errors || {}).length;
+    toast(_mmT('service.media_manager.copy_done','{n} copie(s) faite(s) et vérifiée(s)').replace('{n}', (res.copied || []).length)
+      + (nerr ? ' — ' + _mmT('service.media_manager.copy_err','{n} en échec').replace('{n}', nerr) : ''), nerr ? 'warning' : 'info');
+    ML.reload();
+  }
+  async function delAll(rows){
+    const ids = rows.filter(r => r.asset).map(r => r.asset.id); if(!ids.length) return;
+    const okc = window.mxlConfirm ? await window.mxlConfirm({danger:true, message:_mmT('service.media_manager.del_confirm',
+      'Supprimer {n} média(s) : toutes leurs copies sur les nœuds, leurs métadonnées et vignettes ? Les copies sur un partage réseau ne sont pas touchées.').replace('{n}', ids.length)}) : false;
+    if(!okc) return;
+    let n = 0; for(const id of ids){ if(await ML.regCall('DELETE', '/api/media/assets/' + encodeURIComponent(id))) n++; }
+    toast(_mmT('service.media_manager.deleted','{n} média(s) supprimé(s)').replace('{n}', n), 'info');
+    ML.clearSelection(); ML.reload();
+  }
+  // Sous-menus partagés par la sélection et le menu d'une ligne.
+  const players = () => CTX.targets.filter(t => t.type !== 'transcoder');
+  const sendItems = ids => players().length
+    ? players().flatMap(t => t.actions.map(a => ({label:'→ ' + (t.hostname || '#' + t.vmid) + ' : ' + actLabel(a), run:() => send(ids, t, a)})))
+    : [{header:_mmT('service.media_manager.send_none','(aucun Player ni Images fixes démarré)')}];
+  const copyItems = ids => CTX.nodes.map(n => ({label:'→ ' + n.name, run:() => copyTo(ids, n)}));
+  const transcodeItems = ids => CTX.transcoders.length && CTX.presets.length
+    ? CTX.transcoders.flatMap(t => [{header:t.hostname || '#' + t.vmid}, ...CTX.presets.map(p => ({label:p.label, run:() => send(ids, t, 'transcode', {preset:p.key})}))])
+    : [{header:_mmT('service.media_manager.ctx_transcode_none','Aucun transcodeur démarré')}];
+  const idsOf = rs => rs.filter(r => r.asset).map(r => r.asset.id);
+
+  function mount(){
+    if(ML){ try{ ML.destroy(); }catch(_){} }
+    ML = window.MediaLibrary.mount(document.getElementById('mm-lib'), {
+      vmid:null, toast, view:'table', selectable:true, dateColumn:true, actions:[],
+      hint:_mmT('service.media_manager.hint','Cochez des médias pour agir sur la sélection ; « ⋯ » : actions d\'un média ; glisser un média sur un bin : l\'y ranger.'),
+      extraTabs:[{id:'playlists', label:_mmT('service.media_manager.tab_playlists','Playlists'), rows: async () => {
+        try{ const d = await (await fetch('/api/media-manager/assets')).json();
+          return (d.playlists || []).map(p => ({path:(p.node || '') + ' : ' + p.path, name:p.name + ' (' + (p.node || '') + ')', size:p.size})); }
+        catch(e){ return []; } }}],
+      bulk:[
+        {label:_mmT('service.media_manager.send_to','Envoyer vers'), items: rs => sendItems(idsOf(rs))},
+        {label:_mmT('service.media_manager.copy_to','Copier vers'), items: rs => copyItems(idsOf(rs))},
+        {label:_mmT('service.media_manager.transcode','Transcoder'), items: rs => transcodeItems(idsOf(rs))},
+        {label:_mmT('service.media_manager.delete','Supprimer…'), run: rs => delAll(rs)},
+      ],
+      rowMenu: r => {
+        if(r.ext) return [{header:_mmT('service.media_manager.import_to','Importer vers')},
+          ...CTX.nodes.map(n => ({label:'→ ' + n.name, run:() => ML.importExt(r.ext, null, n.id)}))];
+        if(!r.asset) return [];
+        const ids = [r.asset.id];
+        return [{label:_mmT('service.media_manager.info','Infos…'), run:() => ML.openInfo(r.asset.id)},
+          {header:_mmT('service.media_manager.send_to','Envoyer vers')}, ...sendItems(ids),
+          {header:_mmT('service.media_manager.copy_to','Copier vers')}, ...copyItems(ids),
+          {header:_mmT('service.media_manager.transcode','Transcoder')}, ...transcodeItems(ids),
+          {header:''}, {label:_mmT('service.media_manager.delete','Supprimer…'), run:() => delAll([r])}];
+      },
     });
-    return h;
   }
-  function renderTree(){
-    document.getElementById('mm-tree').innerHTML =
-      catRow('clips','Clips','🎬') + catRow('playlists','Playlists','🗂') + catRow('bins','Bins','📦') + catRow('externe',_mmT('service.media_manager.cat_network','Serveurs réseau'),'🗄');
-  }
-  // Un serveur réseau (`conn<id>`) est OUVERT par défaut : `undefined` vaut ouvert, d'où le test.
-  window.mmToggleCat = function(cat){ EXP[cat] = cat.startsWith('conn') ? EXP[cat]===false : !EXP[cat]; renderTree(); };
-  window.mmSelectCat = function(cat){ VIEW={cat,node_id:null,bin_id:null}; EXP[cat]=true; renderTree(); mmRender(); };
-  window.mmSelectNode = function(cat,nid){ VIEW={cat,node_id:nid,bin_id:null}; renderTree(); mmRender(); };
-  window.mmSelectBin = function(id){ VIEW={cat:'bins',node_id:null,bin_id:id}; renderTree(); mmRender(); };
-  window.mmSelectShare = function(id){ VIEW={cat:'externe',node_id:null,bin_id:null,share_id:id,ext_path:''}; renderTree(); mmRender(); };
-  window.mmExtGoto = function(p){ VIEW.ext_path=p; mmRenderExternal(); };
-  async function mmRenderExternal(){
-    const box=document.getElementById('mm-list'); box.innerHTML='Chargement…';
-    const sid=VIEW.share_id, path=VIEW.ext_path||'';
-    try{
-      const d=await (await fetch(`/api/media-manager/external/${sid}/list?path=${encodeURIComponent(path)}`)).json();
-      if(d.error){ box.innerHTML=`<div style="padding:10px;color:var(--status-stopped-fg)">${_esc(d.error)}</div>`; return; }
-      const sh=DATA.shares.find(x=>x.id===sid)||{};
-      const root=sh.label||(sh.path?sh.path.split('/').pop():(sh.path==null?(sh.name||'/'):(sh.conn_name||'/')));
-      const segs=path?path.split('/'):[]; let acc=''; let crumb=`<a href="#" onclick="mmExtGoto('');return false">${_esc((sh.conn_name?sh.conn_name+' › ':'')+root)}</a>`;
-      segs.forEach(s=>{ acc=acc?acc+'/'+s:s; const a=acc; crumb+=` / <a href="#" onclick="mmExtGoto('${_esc(a)}');return false">${_esc(s)}</a>`; });
-      let h=`<div class="meta" style="padding:6px 10px">${crumb}</div><table style="width:100%;border-collapse:collapse;font-size:0.9em"><thead><tr>`
-        +`<th style="text-align:left;padding:6px 10px">${_mmT('service.media_manager.col_name','Nom')}</th><th style="text-align:left;padding:6px 10px">${_mmT('service.media_manager.col_type','Type')}</th><th style="text-align:left;padding:6px 10px">Taille</th><th style="text-align:left;padding:6px 10px">Date</th></tr></thead><tbody>`;
-      if(path) h+=`<tr><td colspan="4" style="padding:6px 10px"><a href="#" onclick="mmExtGoto('${_esc(path.split('/').slice(0,-1).join('/'))}');return false">⬆ ..</a></td></tr>`;
-      (d.items||[]).forEach(it=>{ const fp=path?path+'/'+it.name:it.name;
-        const open=it.type==='dir'?`mmExtGoto('${_esc(fp)}')`:'';
-        h+=`<tr data-ext="1" data-share="${sid}" data-path="${_esc(fp)}" data-name="${_esc(it.name)}" style="border-top:1px solid var(--border-soft)">`
-          +`<td style="padding:6px 10px">${it.type==='dir'?'📁':'📄'} ${open?`<a href="#" onclick="${open};return false">`:''}${_esc(it.name)}${open?'</a>':''}</td>`
-          +`<td style="padding:6px 10px">${it.type}</td><td style="padding:6px 10px">${it.type==='dir'?'':_fmtSize(it.size)}</td><td style="padding:6px 10px">${_fmtDate(it.mtime)}</td></tr>`;
-      });
-      h+='</tbody></table>';
-      box.innerHTML=h;
-    }catch(e){ box.textContent=_mmT('service.media_manager.error','Erreur.'); }
-  }
-  window.mmExtTransfer = async function(sid,path,dest){
-    document.getElementById('mm-ctx').style.display='none';
-    const r=await fetch(`/api/media-manager/external/${sid}/transfer`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path,dest_node_id:dest})});
-    const j=await r.json().catch(()=>({})); (window.mxlToast||alert)(r.ok?'Transfert lancé':(j.error||_mmT('service.media_manager.fail','échec')), r.ok?'info':'error');
-  };
 
-  // ── Liste (panneau droit) ──
-  function currentItems(){
-    if(VIEW.cat==='clips') return DATA.assets.filter(a=>VIEW.node_id==null||a.node_id===VIEW.node_id);
-    if(VIEW.cat==='playlists') return DATA.playlists.filter(a=>VIEW.node_id==null||a.node_id===VIEW.node_id);
-    if(VIEW.cat==='bins' && VIEW.bin_id!=null){ const set=binDescendants(VIEW.bin_id); return [...DATA.assets,...DATA.playlists].filter(a=>(a.bins||[]).some(b=>set.has(b))); }
-    return [...DATA.assets,...DATA.playlists];
-  }
-  window.mmSort = function(k){ if(SORT.key===k)SORT.dir=-SORT.dir; else {SORT.key=k;SORT.dir=1;} mmRender(); };
-  window.mmToggleSel = function(k,on){ if(on)SEL.add(k); else SEL.delete(k); };
-  window.mmRender = function(){
-    if(VIEW.cat==='externe'){ if(VIEW.share_id!=null) mmRenderExternal(); else document.getElementById('mm-list').innerHTML='<div style="padding:10px" class="meta">' + _mmT('service.media_manager.pick_external','Sélectionne un dossier réseau.') + '</div>'; document.getElementById('mm-count').textContent=''; return; }
-    const q=(document.getElementById('mm-search').value||'').toLowerCase();
-    let rows=currentItems().filter(a=>!q||(a.name+' '+(a.project||'')+' '+(a.container||'')+' '+a.node).toLowerCase().includes(q));
-    rows.sort((a,b)=>{ const va=a[SORT.key]??'', vb=b[SORT.key]??''; if(va<vb)return -SORT.dir; if(va>vb)return SORT.dir; return 0; });
-    document.getElementById('mm-count').textContent = rows.length+' élément(s)';
-    const th=(k,l)=>`<th style="text-align:left;padding:6px 10px;cursor:pointer;position:sticky;top:0;background:var(--bg-card)" onclick="mmSort('${k}')">${l}${SORT.key===k?(SORT.dir>0?' ▲':' ▼'):''}</th>`;
-    let h='<table style="width:100%;border-collapse:collapse;font-size:0.9em"><thead><tr><th style="padding:6px 10px"></th>'
-      +th('name',_mmT('service.media_manager.col_name','Nom'))+th('node',_mmT('service.media_manager.col_node','Nœud'))
-      +'<th style="text-align:left;padding:6px 10px">'+_mmT('service.media_manager.col_type','Type')+'</th><th style="text-align:left;padding:6px 10px">'+_mmT('service.media_manager.col_info','Info')+'</th>'
-      +th('project','Projet')+th('mtime','Date')+th('size','Taille')+'</tr></thead><tbody>';
-    rows.forEach(a=>{ const k=_key(a); const icon=a.kind==='playlist'?'🗂':'🎬';
-      h+=`<tr data-k="${_esc(k)}" data-node="${a.node_id}" data-path="${_esc(a.path)}" data-kind="${a.kind}" data-name="${_esc(a.name)}" style="border-top:1px solid var(--border-soft)">`
-        +`<td style="padding:6px 10px"><input type="checkbox" ${SEL.has(k)?'checked':''} onchange="mmToggleSel('${_esc(k)}',this.checked)"></td>`
-        +`<td style="padding:6px 10px">${icon} ${_esc(a.name)}${a.has_meta?'':(' <span class="meta" title="' + _mmT('service.media_manager.no_meta','pas de métadonnées') + '">·?</span>')}</td>`
-        +`<td style="padding:6px 10px">${_esc(a.node)}</td><td style="padding:6px 10px">${a.kind}</td>`
-        +`<td style="padding:6px 10px">${_esc(_info(a))}</td><td style="padding:6px 10px">${_esc(a.project||'')}</td>`
-        +`<td style="padding:6px 10px">${_esc(a.created_at||_fmtDate(a.mtime))}</td><td style="padding:6px 10px">${a.kind==='playlist'?'':_fmtSize(a.size)}</td></tr>`;
-    });
-    h+='</tbody></table>';
-    document.getElementById('mm-list').innerHTML = rows.length ? h : '<div style="padding:10px">' + _mmT('service.media_manager.empty','Aucun élément.') + '</div>';
+  window.mmLoad = async function(){
+    const root = document.getElementById('mm-embed'); if(!root) return;
+    _applyI18n(root);
+    await loadContext();
+    if(!ML) mount(); else ML.reload();
   };
-
-  // ── Bins : actions ──
-  async function _api(url,method,body){ const r=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined}); return r.ok?r.json().catch(()=>({})):null; }
-  window.mmCreateBin = async function(parent_id){ const name=prompt(parent_id?_mmT('service.media_manager.subbin_prompt','Nom du sous-bin :'):_mmT('service.media_manager.bin_prompt','Nom du bin :')); if(!name)return; await _api('/api/media-manager/bins','POST',{name,parent_id}); mmLoad(); };
-  window.mmRenameBin = async function(id){ const b=binById(id); const nn=prompt(_mmT('service.media_manager.rename_prompt','Renommer le bin :'), b?b.name:''); if(!nn||nn===(b&&b.name))return; await _api('/api/media-manager/bins/'+id,'PATCH',{name:nn}); mmLoad(); };
-  window.mmDeleteBin = async function(id){ if(!confirm(_mmT('service.media_manager.delete_confirm','Supprimer ce bin et ses sous-bins ? (les fichiers ne sont pas touchés)')))return; await fetch('/api/media-manager/bins/'+id,{method:'DELETE'}); if(VIEW.bin_id===id)VIEW={cat:'bins',node_id:null,bin_id:null}; mmLoad(); };
-  window.mmMoveBin = async function(id){
-    const opts=DATA.bins.filter(b=>b.id!==id).map(b=>b.id+'='+b.name).join('\n');
-    const v=prompt(_mmT('service.media_manager.move_prompt','Déplacer sous quel bin ? (id, vide = racine)\n')+opts, ''); if(v===null)return;
-    const pid = v.trim()===''?null:parseInt(v.trim());
-    const r=await fetch('/api/media-manager/bins/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({parent_id:pid})});
-    if(!r.ok){ const j=await r.json().catch(()=>({})); (window.mxlToast||alert)(j.error||_mmT('service.media_manager.move_refused','déplacement refusé'),'error'); }
-    mmLoad();
-  };
-
-  // ── Sélection : ajout bin / transfert ──
-  function selItems(){ const ks=SEL; const all=[...DATA.assets,...DATA.playlists]; return all.filter(a=>ks.has(_key(a))).map(a=>({node_id:a.node_id,path:a.path,kind:a.kind})); }
-  window.mmAddSel = async function(){
-    if(VIEW.cat!=='bins'||VIEW.bin_id==null){ alert(_mmT('service.media_manager.pick_bin_first',"Sélectionne d'abord un bin dans l'arbre")); return; }
-    for(const it of selItems()) await _api('/api/media-manager/bins/'+VIEW.bin_id+'/items','POST',it);
-    SEL.clear(); mmLoad();
-  };
-  window.mmTransfer = async function(){
-    const dest=document.getElementById('mm-xfer-target').value; const items=selItems();
-    if(!dest||!items.length){ alert(_mmT('service.media_manager.pick_items_node','Sélectionne des éléments et un nœud cible')); return; }
-    const r=await fetch('/api/media-manager/transfer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dest_node_id:parseInt(dest),items})});
-    const j=await r.json().catch(()=>({})); (window.mxlToast||alert)(r.ok?_mmT('service.media_manager.transfer_started','Transfert lancé ({n})').replace('{n}', j.count):(j.error||_mmT('service.media_manager.fail','échec')), r.ok?'info':'error');
-    SEL.clear(); mmRender();
-  };
-  // ── Envoyer vers un Player / Images fixes (base des médias : /api/media/send) ──
-  function _sendLabel(t, a){
-    const act = {load:_mmT('service.media_manager.send_load','charger'), playlist:_mmT('service.media_manager.send_playlist','+ playlist'),
-                 show:_mmT('service.media_manager.send_show','afficher')}[a] || a;
-    return '→ ' + (t.hostname || ('#' + t.vmid)) + ' : ' + act;
-  }
-  async function _send(vmid, action, items){
-    const r=await fetch('/api/media/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({vmid, action, items})});
-    const j=await r.json().catch(()=>({}));
-    const miss=(j.missing||[]).length ? ' — ' + _mmT('service.media_manager.send_missing','sans copie accessible : {n}').replace('{n}', j.missing.slice(0,3).join(', ')) : '';
-    (window.mxlToast||alert)(r.ok ? _mmT('service.media_manager.send_done','Envoyé ({n})').replace('{n}', j.sent) + miss : (j.error||_mmT('service.media_manager.fail','échec')), r.ok ? (miss?'warning':'info') : 'error');
-  }
-  window.mmSendSel = async function(){
-    const v=document.getElementById('mm-send-target').value; const items=selItems().filter(i=>i.kind==='clip');
-    if(!v||!items.length){ (window.mxlToast||alert)(_mmT('service.media_manager.send_pick','Sélectionnez des clips et une destination'),'warning'); return; }
-    const [vmid, action]=v.split('|'); await _send(+vmid, action, items);
-  };
-  window.mmCtxSend = async function(vmid, action, node_id, path){ ctx.style.display='none'; await _send(vmid, action, [{node_id, path}]); };
-
-  window.mmReindex = async function(){ try{await fetch('/api/media-manager/reindex',{method:'POST'});}catch(e){} mmLoad(); };
-
-  // ── Menu contextuel ──
-  const ctx=document.getElementById('mm-ctx');
-  document.addEventListener('click', e=>{ if(!ctx.contains(e.target)) ctx.style.display='none'; });
-  document.getElementById('mm-list').addEventListener('contextmenu', e=>{
-    const ext=e.target.closest('tr[data-ext]');
-    if(ext){ e.preventDefault();
-      const sid=parseInt(ext.dataset.share), path=ext.dataset.path;
-      const nodesSub=DATA.nodes.map(n=>`<div class="it" onclick="mmExtTransfer(${sid},'${_esc(path)}',${n.id})">→ ${_esc(n.name)}</div>`).join('')||('<div class="it">' + _mmT('service.media_manager.no_node','(aucun nœud)') + '</div>');
-      let extTrans='';
-      const tcs=(DATA.transcoders||[]);
-      if(tcs.length && (DATA.presets||[]).length){
-        const sub=tcs.map(t=>{ const ps=(DATA.presets||[]).map(p=>`<div class="it" onclick="mmCtxTranscodeExt(${sid},'${_esc(path)}',${t.vmid},'${p.key}')">${_esc(p.label)}</div>`).join('');
-          return `<div class="it has-sub">${_esc(t.hostname||('#'+t.vmid))} ▸<div class="sub">${ps}</div></div>`; }).join('');
-        extTrans=`<div class="it has-sub">${_mmT('service.media_manager.ctx_transcode','Transcoder vers ▸')}<div class="sub">${sub}</div></div>`;
-      }
-      ctx.innerHTML=`<div class="it has-sub">${_mmT('service.media_manager.ctx_copy_node','Copier vers un nœud ▸')}<div class="sub">${nodesSub}</div></div>`+extTrans;
-      ctx.style.left=Math.min(e.clientX, innerWidth-220)+'px'; ctx.style.top=Math.min(e.clientY, innerHeight-120)+'px'; ctx.style.display='block'; return;
-    }
-    const tr=e.target.closest('tr[data-k]'); if(!tr) return; e.preventDefault();
-    const node_id=parseInt(tr.dataset.node), path=tr.dataset.path, kind=tr.dataset.kind, name=tr.dataset.name;
-    const nodesSub = DATA.nodes.filter(n=>n.id!==node_id).map(n=>`<div class="it" onclick="mmCtxCopy(${node_id},'${_esc(path)}','${kind}',${n.id})">→ ${_esc(n.name)}</div>`).join('') || ('<div class="it">' + _mmT('service.media_manager.no_other_node','(aucun autre nœud)') + '</div>');
-    let transHtml='';
-    if(kind==='clip'){
-      const tcs=(DATA.transcoders||[]).filter(t=>t.node_id===node_id);
-      if(tcs.length && (DATA.presets||[]).length){
-        const sub=tcs.map(t=>{ const ps=(DATA.presets||[]).map(p=>`<div class="it" onclick="mmCtxTranscode(${t.vmid},'${_esc(path)}','${p.key}')">${_esc(p.label)}</div>`).join('');
-          return `<div class="it has-sub">${_esc(t.hostname||('#'+t.vmid))} ▸<div class="sub">${ps}</div></div>`; }).join('');
-        transHtml=`<div class="it has-sub">${_mmT('service.media_manager.ctx_transcode','Transcoder vers ▸')}<div class="sub">${sub}</div></div>`;
-      } else {
-        transHtml=`<div class="it" style="opacity:.5;cursor:default">${_mmT('service.media_manager.ctx_transcode_none','Transcoder (aucun transcodeur sur ce nœud)')}</div>`;
-      }
-    }
-    ctx.innerHTML =
-      `<div class="it" onclick="mmCtxRename(${node_id},'${_esc(path)}','${_esc(name)}')">${_mmT('service.media_manager.ctx_rename','Renommer…')}</div>`
-      + `<div class="it" onclick="mmCtxProps(${node_id},'${_esc(path)}')">${_mmT('service.media_manager.ctx_props','Propriétés…')}</div>`
-      + `<div class="it has-sub">${_mmT('service.media_manager.ctx_copy','Copier vers ▸')}<div class="sub">${nodesSub}</div></div>`
-      + transHtml
-      + (kind==='clip' && (DATA.sendTargets||[]).length ? `<div class="it has-sub">${_mmT('service.media_manager.ctx_send','Envoyer vers ▸')}<div class="sub">${
-          DATA.sendTargets.flatMap(t=>t.actions.map(a=>`<div class="it" onclick="mmCtxSend(${t.vmid},'${a}',${node_id},'${_esc(path)}')">${_esc(_sendLabel(t,a))}</div>`)).join('')}</div></div>` : '')
-      + (VIEW.cat==='bins'&&VIEW.bin_id!=null?`<div class="it" onclick="mmCtxAddBin(${node_id},'${_esc(path)}','${kind}')">${_mmT('service.media_manager.ctx_add_bin','Ajouter au bin courant')}</div>`:'');
-    ctx.style.left=Math.min(e.clientX, innerWidth-200)+'px'; ctx.style.top=Math.min(e.clientY, innerHeight-160)+'px'; ctx.style.display='block';
-  });
-  window.mmCtxRename = async function(node_id,path,name){ ctx.style.display='none'; const nn=prompt(_mmT('service.media_manager.new_name_prompt','Nouveau nom :'),name); if(!nn||nn===name)return;
-    const r=await fetch('/api/media-manager/rename',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({node_id,path,new_name:nn})});
-    if(!r.ok){const j=await r.json().catch(()=>({}));(window.mxlToast||alert)(j.error||_mmT('service.media_manager.fail','échec'),'error');} mmLoad(); };
-  window.mmCtxCopy = async function(node_id,path,kind,dest){ ctx.style.display='none';
-    const r=await fetch('/api/media-manager/transfer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dest_node_id:dest,items:[{node_id,path,kind}]})});
-    const j=await r.json().catch(()=>({})); (window.mxlToast||alert)(r.ok?'Copie lancée':(j.error||_mmT('service.media_manager.fail','échec')), r.ok?'info':'error'); };
-  window.mmCtxAddBin = async function(node_id,path,kind){ ctx.style.display='none'; await _api('/api/media-manager/bins/'+VIEW.bin_id+'/items','POST',{node_id,path,kind}); mmLoad(); };
-  window.mmCtxTranscode = async function(vmid,path,preset){ ctx.style.display='none';
-    const r=await fetch('/api/media-manager/transcode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({transcoder_vmid:vmid,path,preset})});
-    const j=await r.json().catch(()=>({})); (window.mxlToast||alert)(r.ok&&j.ok?'Transcodage soumis':(j.error||_mmT('service.media_manager.fail','échec')), (r.ok&&j.ok)?'info':'error'); };
-  window.mmCtxTranscodeExt = async function(sid,path,vmid,preset){ ctx.style.display='none';
-    const r=await fetch('/api/media-manager/transcode-external',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({share_id:sid,path,transcoder_vmid:vmid,preset})});
-    const j=await r.json().catch(()=>({})); (window.mxlToast||alert)(r.ok&&j.ok?'Transcodage externe soumis':(j.error||_mmT('service.media_manager.fail','échec')), (r.ok&&j.ok)?'info':'error'); };
-  window.mmCtxProps = async function(node_id,path){ ctx.style.display='none';
-    const body=document.getElementById('mm-props-body'); body.innerHTML='Chargement…'; document.getElementById('mm-props').style.display='flex';
-    try{ const d=await (await fetch(`/api/media-manager/props?node_id=${node_id}&path=${encodeURIComponent(path)}`)).json();
-      const pres=(d.presence||[]).map(p=>`${_esc(p.node)}${p.same_size?'':' (taille ≠)'}`).join(', ')||'—';
-      const pr=d.probe&&d.probe.format?d.probe.format:{};
-      body.innerHTML=`<h3 style="margin-top:0">${_esc(d.name)}</h3>`
-        +`<div class="meta">Nœud : <b>${_esc(d.node)}</b> · Taille : ${_fmtSize(d.size)}</div>`
-        +`<div class="meta">Présent sur : ${pres}</div>`
-        +(pr.width?`<div class="meta">Format (ffprobe) : ${pr.width}×${pr.height} ${pr.fps||''}p ${pr.codec||''} · ${_fmtDur(d.probe.duration)}</div>`:'')
-        +`<h4>Contenu du MXL (sidecar)</h4><pre>${_esc(d.xml||'(aucun sidecar)')}</pre>`;
-    }catch(e){ body.innerHTML='Erreur : '+e; }
+  document.getElementById('mm-scan').onclick = async () => {
+    const r = await fetch('/api/media/scan', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+    if(!r.ok){ const d = await r.json().catch(() => ({})); toast(d.error || ('HTTP ' + r.status), 'error'); return; }
+    toast(_mmT('service.media_manager.scan_start','Analyse des volumes en cours…'), 'info');
+    const res = await ML.waitJob(); if(!res) return;
+    const nouveaux = (Array.isArray(res) ? res : []).reduce((n, x) => n + (x.unreferenced || 0), 0);
+    toast(_mmT('service.media_manager.scan_done','Analyse terminée — {n} fichier(s) non référencé(s), à importer dans « Intégrité et réglages »').replace('{n}', nouveaux), 'info');
+    ML.reload();
   };
 })();
 </script>

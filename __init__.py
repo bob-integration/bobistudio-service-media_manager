@@ -20,7 +20,7 @@ import xml.etree.ElementTree as ET
 
 log = logging.getLogger(__name__)
 
-PLUGIN_VERSION = "0.1.0"
+PLUGIN_VERSION = "0.2.0"
 
 _MEDIA_EXTS = (".mp4", ".mkv", ".mov", ".avi", ".ts", ".m4v", ".wav", ".mxf", ".mp3", ".aac")
 # Défaut du bind média (cohérent avec deploy_compute et le service files) quand le nœud n'a pas
