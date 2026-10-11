@@ -3,20 +3,55 @@
      (static/js/media_library.js), en vue GLOBALE — tous les médias, où qu'ils soient. Le Gestionnaire
      y ajoute ses actions : envoyer vers un Player / des Images fixes, copier vers un nœud (copie
      vérifiée), transcoder, importer un fichier de serveur réseau vers un nœud, onglet Playlists.
+
+     PANNEAUX : un ou plusieurs, chacun avec SA bibliothèque (onglet, bin, recherche, sélection), pour
+     ranger par glisser-déposer de l'un à l'autre (sur un bin du voisin, ou dans sa liste quand il
+     affiche un bin manuel). Côte à côte ou l'un sous l'autre (« auto » : selon la largeur), déplaçables,
+     redimensionnables par les séparateurs ; disposition retenue PAR POSTE (localStorage). Le tout
+     occupe la hauteur disponible de la page.
      N'auto-charge PAS : l'appelant invoque window.mmLoad(). -->
 <style>
 #mm-embed { display:flex; flex-direction:column; gap:10px; margin-top:10px; }
 .mm-tools { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
 .mm-tools .meta { margin-right:auto; }
+.mm-tools select { background:var(--bg-input); color:var(--text); border:1px solid var(--border-soft); border-radius:4px; padding:4px 7px; font:inherit; }
+.mm-panels { display:flex; min-height:360px; gap:0; }
+.mm-panels[data-dir="row"] { flex-direction:row; }
+.mm-panels[data-dir="col"] { flex-direction:column; }
+.mm-panel { display:flex; flex-direction:column; min-width:0; min-height:0; flex:1 1 0; }
+.mm-ph { display:flex; align-items:center; gap:4px; padding:3px 4px 3px 10px; font-size:0.78em; color:var(--text-muted);
+    border:1px solid var(--border-soft); border-bottom:0; border-radius:8px 8px 0 0; background:var(--bg-input); }
+.mm-ph-t { margin-right:auto; font-weight:600; letter-spacing:0.3px; }
+.mm-ph .btn { font-size:0.95em; padding:1px 7px; min-height:0; margin:0; }
+.mm-ph .btn:disabled { opacity:0.35; }
+.mm-panels.single .mm-ph { display:none; }
+.mm-panels:not(.single) .mm-pbody > .ml { border-top-left-radius:0; border-top-right-radius:0; }
+.mm-pbody { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
+.mm-pbody > .ml { flex:1 1 auto; }
+.mm-split { flex:none; background:transparent; position:relative; touch-action:none; }
+.mm-split::after { content:""; position:absolute; border-radius:2px; background:var(--border-soft); }
+.mm-split:hover::after, .mm-split.on::after, .mm-split:focus-visible::after { background:var(--accent); }
+.mm-split:focus { outline:none; }
+.mm-panels[data-dir="row"] > .mm-split { width:10px; cursor:col-resize; }
+.mm-panels[data-dir="row"] > .mm-split::after { top:40%; bottom:40%; left:4px; width:2px; }
+.mm-panels[data-dir="col"] > .mm-split { height:10px; cursor:row-resize; }
+.mm-panels[data-dir="col"] > .mm-split::after { left:40%; right:40%; top:4px; height:2px; }
 </style>
 
 <div id="mm-embed">
   <div class="mm-tools">
-    <span class="meta" data-i18n="service.media_manager.lead">Tous les médias de la base, où qu'ils soient. Cochez des médias pour agir sur la sélection ; « ⋯ » pour les actions d'un média.</span>
+    <span class="meta" data-i18n="service.media_manager.lead2">Tous les médias de la base, où qu'ils soient. Clic sur une ligne pour la sélectionner, clic droit pour ses actions.</span>
+    <button class="btn" type="button" id="mm-add-panel" data-i18n="service.media_manager.panel_add">+ Panneau</button>
+    <label class="meta" for="mm-dir"><span data-i18n="service.media_manager.panel_layout">Disposition</span></label>
+    <select id="mm-dir">
+      <option value="auto" data-i18n="service.media_manager.panel_auto">Auto (selon l'écran)</option>
+      <option value="row" data-i18n="service.media_manager.panel_row">Côte à côte</option>
+      <option value="col" data-i18n="service.media_manager.panel_col">L'un sous l'autre</option>
+    </select>
     <button class="btn" type="button" id="mm-scan" data-i18n="service.media_manager.scan">Analyser les volumes</button>
     <a class="btn" href="/settings#media_registry" data-i18n="service.media_manager.integrity">Intégrité et réglages…</a>
   </div>
-  <div id="mm-lib"></div>
+  <div id="mm-panels" class="mm-panels single" data-dir="row"></div>
 </div>
 
 <script>
@@ -26,7 +61,7 @@
     root.querySelectorAll('[data-i18n]').forEach(n => { n.textContent = _mmT(n.dataset.i18n, n.textContent); });
   }
   const toast = (m, k) => (window.mxlToast ? window.mxlToast(m, k) : console.log(m));
-  let ML = null;
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const CTX = {nodes:[], targets:[], transcoders:[], presets:[]};
 
   async function loadContext(){
@@ -38,84 +73,200 @@
   const actLabel = a => ({load:_mmT('service.media_manager.send_load','charger'), playlist:_mmT('service.media_manager.send_playlist','+ playlist'),
                           show:_mmT('service.media_manager.send_show','afficher')})[a] || a;
 
-  async function send(ids, t, action, params){
+  async function send(ML, ids, t, action, params){
     const r = await ML.regCall('POST', '/api/media/send', {vmid:t.vmid, action, asset_ids:ids, params});
     if(!r) return;
     const miss = (r.missing || []).length ? ' — ' + _mmT('service.media_manager.send_missing','sans copie accessible : {n}').replace('{n}', r.missing.slice(0, 3).join(', ')) : '';
     toast(_mmT('service.media_manager.send_done','Envoyé ({n})').replace('{n}', r.sent) + miss, miss ? 'warning' : 'info');
   }
-  async function copyTo(ids, node){
+  async function copyTo(ML, ids, node){
     if(!await ML.regCall('POST', '/api/media/copy', {asset_ids:ids, node_id:node.id})) return;
     toast(_mmT('service.media_manager.copy_start','Copie vers {n} : vérifiée à l\'arrivée…').replace('{n}', node.name), 'info');
     const res = await ML.waitJob(); if(!res) return;
     const nerr = Object.keys(res.errors || {}).length;
     toast(_mmT('service.media_manager.copy_done','{n} copie(s) faite(s) et vérifiée(s)').replace('{n}', (res.copied || []).length)
       + (nerr ? ' — ' + _mmT('service.media_manager.copy_err','{n} en échec').replace('{n}', nerr) : ''), nerr ? 'warning' : 'info');
-    ML.reload();
+    reloadAll();
   }
-  async function delAll(rows){
+  async function delAll(ML, rows){
     const ids = rows.filter(r => r.asset).map(r => r.asset.id); if(!ids.length) return;
     const okc = window.mxlConfirm ? await window.mxlConfirm({danger:true, message:_mmT('service.media_manager.del_confirm',
       'Supprimer {n} média(s) : toutes leurs copies sur les nœuds, leurs métadonnées et vignettes ? Les copies sur un partage réseau ne sont pas touchées.').replace('{n}', ids.length)}) : false;
     if(!okc) return;
     let n = 0; for(const id of ids){ if(await ML.regCall('DELETE', '/api/media/assets/' + encodeURIComponent(id))) n++; }
     toast(_mmT('service.media_manager.deleted','{n} média(s) supprimé(s)').replace('{n}', n), 'info');
-    ML.clearSelection(); ML.reload();
+    ML.clearSelection(); reloadAll();
   }
   // Sous-menus partagés par la sélection et le menu d'une ligne.
   const players = () => CTX.targets.filter(t => t.type !== 'transcoder');
-  const sendItems = ids => players().length
-    ? players().flatMap(t => t.actions.map(a => ({label:'→ ' + (t.hostname || '#' + t.vmid) + ' : ' + actLabel(a), run:() => send(ids, t, a)})))
-    : [{header:_mmT('service.media_manager.send_none','(aucun Player ni Images fixes démarré)')}];
-  const copyItems = ids => CTX.nodes.map(n => ({label:'→ ' + n.name, run:() => copyTo(ids, n)}));
-  const transcodeItems = ids => CTX.transcoders.length && CTX.presets.length
-    ? CTX.transcoders.flatMap(t => [{header:t.hostname || '#' + t.vmid}, ...CTX.presets.map(p => ({label:p.label, run:() => send(ids, t, 'transcode', {preset:p.key})}))])
+  // Plusieurs médias : seul ce qui a un sens pour une LISTE (ajouter à la playlist d'un player).
+  // « Charger » ou « Afficher » plusieurs médias, c'est n'en garder qu'un — pas proposé.
+  const MULTI_ACTIONS = new Set(['playlist']);
+  const sendItems = (ML, ids) => {
+    const its = players().flatMap(t => t.actions.filter(a => ids.length < 2 || MULTI_ACTIONS.has(a))
+      .map(a => ({label:'→ ' + (t.hostname || '#' + t.vmid) + ' : ' + actLabel(a), run:() => send(ML, ids, t, a)})));
+    return its.length ? its : [{header: players().length && ids.length > 1
+      ? _mmT('service.media_manager.send_none_multi', '(aucun player : rien à envoyer pour plusieurs médias)')
+      : _mmT('service.media_manager.send_none','(aucun Player ni Images fixes démarré)')}];
+  };
+  const copyItems = (ML, ids) => CTX.nodes.map(n => ({label:'→ ' + n.name, run:() => copyTo(ML, ids, n)}));
+  const transcodeItems = (ML, ids) => CTX.transcoders.length && CTX.presets.length
+    ? CTX.transcoders.flatMap(t => [{header:t.hostname || '#' + t.vmid}, ...CTX.presets.map(p => ({label:p.label, run:() => send(ML, ids, t, 'transcode', {preset:p.key})}))])
     : [{header:_mmT('service.media_manager.ctx_transcode_none','Aucun transcodeur démarré')}];
   const idsOf = rs => rs.filter(r => r.asset).map(r => r.asset.id);
 
-  function mount(){
-    if(ML){ try{ ML.destroy(); }catch(_){} }
-    ML = window.MediaLibrary.mount(document.getElementById('mm-lib'), {
-      vmid:null, toast, view:'table', selectable:true, dateColumn:true, actions:[],
-      hint:_mmT('service.media_manager.hint','Cochez des médias pour agir sur la sélection ; « ⋯ » : actions d\'un média ; glisser un média sur un bin : l\'y ranger.'),
+  function mountLib(host){
+    const ref = {ml:null};
+    ref.ml = window.MediaLibrary.mount(host, {
+      vmid:null, toast, view:'table', selectable:true, dateColumn:true, actions:[], fill:true,
+      hint:_mmT('service.media_manager.hint2','Clic : sélectionner (Ctrl : ajouter, Maj : plage, Ctrl+A : tout). Clic droit : actions. Glisser des médias sur un bin, ou dans un autre panneau qui affiche un bin : les y ranger.'),
       extraTabs:[{id:'playlists', label:_mmT('service.media_manager.tab_playlists','Playlists'), rows: async () => {
         try{ const d = await (await fetch('/api/media-manager/assets')).json();
           return (d.playlists || []).map(p => ({path:(p.node || '') + ' : ' + p.path, name:p.name + ' (' + (p.node || '') + ')', size:p.size})); }
         catch(e){ return []; } }}],
       bulk:[
-        {label:_mmT('service.media_manager.send_to','Envoyer vers'), items: rs => sendItems(idsOf(rs))},
-        {label:_mmT('service.media_manager.copy_to','Copier vers'), items: rs => copyItems(idsOf(rs))},
-        {label:_mmT('service.media_manager.transcode','Transcoder'), items: rs => transcodeItems(idsOf(rs))},
-        {label:_mmT('service.media_manager.delete','Supprimer…'), run: rs => delAll(rs)},
+        {label:_mmT('service.media_manager.send_to','Envoyer vers'), items: rs => sendItems(ref.ml, idsOf(rs))},
+        {label:_mmT('service.media_manager.copy_to','Copier vers'), items: rs => copyItems(ref.ml, idsOf(rs))},
+        {label:_mmT('service.media_manager.transcode','Transcoder'), items: rs => transcodeItems(ref.ml, idsOf(rs))},
+        {label:_mmT('service.media_manager.delete','Supprimer…'), run: rs => delAll(ref.ml, rs)},
       ],
+      // Ajouts au menu d'une ligne (le composant y met déjà Infos, Éditer, Renommer le fichier…).
       rowMenu: r => {
         if(r.ext) return [{header:_mmT('service.media_manager.import_to','Importer vers')},
-          ...CTX.nodes.map(n => ({label:'→ ' + n.name, run:() => ML.importExt(r.ext, null, n.id)}))];
+          ...CTX.nodes.map(n => ({label:'→ ' + n.name, run:() => ref.ml.importExt(r.ext, null, n.id)}))];
         if(!r.asset) return [];
         const ids = [r.asset.id];
-        return [{label:_mmT('service.media_manager.info','Infos…'), run:() => ML.openInfo(r.asset.id)},
-          {header:_mmT('service.media_manager.send_to','Envoyer vers')}, ...sendItems(ids),
-          {header:_mmT('service.media_manager.copy_to','Copier vers')}, ...copyItems(ids),
-          {header:_mmT('service.media_manager.transcode','Transcoder')}, ...transcodeItems(ids),
-          {header:''}, {label:_mmT('service.media_manager.delete','Supprimer…'), run:() => delAll([r])}];
+        return [{header:_mmT('service.media_manager.send_to','Envoyer vers')}, ...sendItems(ref.ml, ids),
+          {header:_mmT('service.media_manager.copy_to','Copier vers')}, ...copyItems(ref.ml, ids),
+          {header:_mmT('service.media_manager.transcode','Transcoder')}, ...transcodeItems(ref.ml, ids),
+          {header:''}, {label:_mmT('service.media_manager.delete','Supprimer…'), danger:true, run:() => delAll(ref.ml, [r])}];
       },
     });
+    return ref.ml;
   }
+
+  // ── Panneaux ──────────────────────────────────────────────────────────────────────────────
+  const KEY = 'mm.layout';
+  const PANELS = new Map();            // id → {el, body, ml}
+  let LAYOUT = null;
+  function loadLayout(){
+    let l = null;
+    try{ l = JSON.parse(localStorage.getItem(KEY) || 'null'); }catch(e){}
+    if(!l || !Array.isArray(l.panels) || !l.panels.length) l = {dir:'auto', panels:[{id:1, size:1}]};
+    l.panels = l.panels.filter(p => p && p.id).map(p => ({id:+p.id, size: p.size > 0 ? +p.size : 1})).slice(0, 6);
+    if(!l.panels.length) l.panels = [{id:1, size:1}];
+    if(!['auto','row','col'].includes(l.dir)) l.dir = 'auto';
+    return l;
+  }
+  const saveLayout = () => { try{ localStorage.setItem(KEY, JSON.stringify(LAYOUT)); }catch(e){} };
+  const box = () => document.getElementById('mm-panels');
+  const effDir = () => LAYOUT.dir !== 'auto' ? LAYOUT.dir : (box().clientWidth >= 1100 ? 'row' : 'col');
+
+  function createPanel(id){
+    const el = document.createElement('section');
+    el.className = 'mm-panel'; el.dataset.pid = id;
+    el.innerHTML = `<div class="mm-ph"><span class="mm-ph-t"></span>
+        <button type="button" class="btn" data-mv="-1"></button><button type="button" class="btn" data-mv="1"></button>
+        <button type="button" class="btn" data-close title="${esc(_mmT('service.media_manager.panel_close','Fermer le panneau'))}" aria-label="${esc(_mmT('service.media_manager.panel_close','Fermer le panneau'))}">×</button></div>
+      <div class="mm-pbody"></div>`;
+    const P = {el, body:el.querySelector('.mm-pbody'), ml:null};
+    el.querySelector('.mm-ph').onclick = e => {
+      const b = e.target.closest('button'); if(!b) return;
+      const i = LAYOUT.panels.findIndex(p => p.id === id);
+      if(b.dataset.close != null){ if(LAYOUT.panels.length > 1){ LAYOUT.panels.splice(i, 1); renderLayout(); } return; }
+      const j = i + (+b.dataset.mv); if(j < 0 || j >= LAYOUT.panels.length) return;
+      [LAYOUT.panels[i], LAYOUT.panels[j]] = [LAYOUT.panels[j], LAYOUT.panels[i]]; renderLayout();
+    };
+    PANELS.set(id, P);
+    P.ml = mountLib(P.body);
+    return P;
+  }
+  function splitter(i){
+    const s = document.createElement('div');
+    s.className = 'mm-split'; s.tabIndex = 0; s.setAttribute('role', 'separator');
+    s.setAttribute('aria-label', _mmT('service.media_manager.panel_resize', 'Redimensionner les panneaux'));
+    s.onpointerdown = e => {
+      e.preventDefault(); s.setPointerCapture(e.pointerId); s.classList.add('on');
+      const a = LAYOUT.panels[i - 1], b = LAYOUT.panels[i], row = effDir() === 'row';
+      const ea = PANELS.get(a.id).el, eb = PANELS.get(b.id).el;
+      const pa = row ? ea.offsetWidth : ea.offsetHeight, pb = row ? eb.offsetWidth : eb.offsetHeight, tot = a.size + b.size;
+      const x0 = row ? e.clientX : e.clientY, MIN = 180;
+      s.onpointermove = ev => {
+        const d = (row ? ev.clientX : ev.clientY) - x0;
+        const na = Math.max(MIN, Math.min(pa + pb - MIN, pa + d));
+        a.size = tot * na / (pa + pb); b.size = tot - a.size;
+        ea.style.flex = `${a.size} 1 0`; eb.style.flex = `${b.size} 1 0`;
+      };
+      s.onpointerup = s.onpointercancel = () => { s.onpointermove = null; s.classList.remove('on'); saveLayout(); };
+    };
+    s.onkeydown = e => {
+      const row = effDir() === 'row', k = e.key;
+      const d = (row ? (k === 'ArrowLeft' ? -1 : k === 'ArrowRight' ? 1 : 0) : (k === 'ArrowUp' ? -1 : k === 'ArrowDown' ? 1 : 0));
+      if(!d) return;
+      e.preventDefault();
+      const a = LAYOUT.panels[i - 1], b = LAYOUT.panels[i], tot = a.size + b.size, step = tot * 0.05 * d;
+      a.size = Math.max(tot * 0.15, Math.min(tot * 0.85, a.size + step)); b.size = tot - a.size;
+      PANELS.get(a.id).el.style.flex = `${a.size} 1 0`; PANELS.get(b.id).el.style.flex = `${b.size} 1 0`; saveLayout();
+    };
+    return s;
+  }
+  function renderLayout(){
+    const b = box(), dir = effDir(), n = LAYOUT.panels.length;
+    b.dataset.dir = dir; b.classList.toggle('single', n === 1);
+    b.querySelectorAll('.mm-split').forEach(x => x.remove());
+    const keep = new Set(LAYOUT.panels.map(p => p.id));
+    PANELS.forEach((P, id) => { if(!keep.has(id)){ try{ P.ml.destroy(); }catch(_){} P.el.remove(); PANELS.delete(id); } });
+    LAYOUT.panels.forEach((p, i) => {
+      const P = PANELS.get(p.id) || createPanel(p.id);
+      if(i) b.appendChild(splitter(i));
+      b.appendChild(P.el);                          // déplacer le nœud garde l'état de sa bibliothèque
+      P.el.style.flex = `${p.size} 1 0`;
+      P.el.querySelector('.mm-ph-t').textContent = _mmT('service.media_manager.panel_n', 'Panneau {n}').replace('{n}', i + 1);
+      const prev = P.el.querySelector('[data-mv="-1"]'), next = P.el.querySelector('[data-mv="1"]');
+      prev.textContent = dir === 'row' ? '◀' : '▲'; next.textContent = dir === 'row' ? '▶' : '▼';
+      prev.disabled = i === 0; next.disabled = i === n - 1;
+      prev.title = prev.ariaLabel = _mmT('service.media_manager.panel_prev', 'Déplacer avant');
+      next.title = next.ariaLabel = _mmT('service.media_manager.panel_next', 'Déplacer après');
+      P.el.querySelector('[data-close]').hidden = n === 1;
+    });
+    document.getElementById('mm-dir').value = LAYOUT.dir;
+    saveLayout(); fit();
+  }
+  // Hauteur disponible : du haut des panneaux au bas de la fenêtre (la liste ne s'arrête plus au
+  // milieu de l'écran).
+  function fit(){
+    const b = box(); if(!b || !b.offsetParent) return;
+    const h = Math.max(360, Math.floor(window.innerHeight - b.getBoundingClientRect().top - 16));
+    if(b.style.height !== h + 'px') b.style.height = h + 'px';
+    const d = effDir(); if(b.dataset.dir !== d) renderLayout();
+  }
+  function reloadAll(){ PANELS.forEach(P => P.ml.reload()); }
 
   window.mmLoad = async function(){
     const root = document.getElementById('mm-embed'); if(!root) return;
     _applyI18n(root);
     await loadContext();
-    if(!ML) mount(); else ML.reload();
+    if(!LAYOUT){ LAYOUT = loadLayout(); renderLayout(); } else { fit(); reloadAll(); }
   };
+  document.getElementById('mm-add-panel').onclick = () => {
+    if(!LAYOUT) return;
+    if(LAYOUT.panels.length >= 6){ toast(_mmT('service.media_manager.panel_max', '6 panneaux au plus'), 'warning'); return; }
+    const id = Math.max(0, ...LAYOUT.panels.map(p => p.id)) + 1;
+    const avg = LAYOUT.panels.reduce((s, p) => s + p.size, 0) / LAYOUT.panels.length;
+    LAYOUT.panels.push({id, size:avg}); renderLayout();
+  };
+  document.getElementById('mm-dir').onchange = e => { if(LAYOUT){ LAYOUT.dir = e.target.value; renderLayout(); } };
+  window.addEventListener('resize', () => { if(LAYOUT) fit(); });
+  if(window.ResizeObserver) new ResizeObserver(() => { if(LAYOUT) fit(); }).observe(document.getElementById('mm-embed'));
   document.getElementById('mm-scan').onclick = async () => {
     const r = await fetch('/api/media/scan', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
     if(!r.ok){ const d = await r.json().catch(() => ({})); toast(d.error || ('HTTP ' + r.status), 'error'); return; }
     toast(_mmT('service.media_manager.scan_start','Analyse des volumes en cours…'), 'info');
-    const res = await ML.waitJob(); if(!res) return;
+    const first = PANELS.values().next().value; if(!first) return;
+    const res = await first.ml.waitJob(); if(!res) return;
     const nouveaux = (Array.isArray(res) ? res : []).reduce((n, x) => n + (x.unreferenced || 0), 0);
     toast(_mmT('service.media_manager.scan_done','Analyse terminée — {n} fichier(s) non référencé(s), à importer dans « Intégrité et réglages »').replace('{n}', nouveaux), 'info');
-    ML.reload();
+    reloadAll();
   };
 })();
 </script>

@@ -101,5 +101,19 @@
   "service.media_manager.hint": "Cochez des médias pour agir sur la sélection ; « ⋯ » : actions d'un média ; glisser un média sur un bin : l'y ranger.",
   "service.media_manager.tab_playlists": "Playlists",
   "service.media_manager.scan_start": "Analyse des volumes en cours…",
-  "service.media_manager.scan_done": "Analyse terminée — {n} fichier(s) non référencé(s), à importer dans « Intégrité et réglages »"
+  "service.media_manager.scan_done": "Analyse terminée — {n} fichier(s) non référencé(s), à importer dans « Intégrité et réglages »",
+  "service.media_manager.lead2": "Tous les médias de la base, où qu'ils soient. Clic sur une ligne pour la sélectionner, clic droit pour ses actions.",
+  "service.media_manager.hint2": "Clic : sélectionner (Ctrl : ajouter, Maj : plage, Ctrl+A : tout). Clic droit : actions. Glisser des médias sur un bin, ou dans un autre panneau qui affiche un bin : les y ranger.",
+  "service.media_manager.panel_add": "+ Panneau",
+  "service.media_manager.panel_layout": "Disposition",
+  "service.media_manager.panel_auto": "Auto (selon l'écran)",
+  "service.media_manager.panel_row": "Côte à côte",
+  "service.media_manager.panel_col": "L'un sous l'autre",
+  "service.media_manager.panel_close": "Fermer le panneau",
+  "service.media_manager.panel_resize": "Redimensionner les panneaux",
+  "service.media_manager.panel_n": "Panneau {n}",
+  "service.media_manager.panel_prev": "Déplacer avant",
+  "service.media_manager.panel_next": "Déplacer après",
+  "service.media_manager.panel_max": "6 panneaux au plus",
+  "service.media_manager.send_none_multi": "(aucun player : rien à envoyer pour plusieurs médias)"
 }

@@ -101,5 +101,19 @@
   "service.media_manager.hint": "Tick media to act on the selection; “⋯”: one media's actions; drag a media onto a bin to put it there.",
   "service.media_manager.tab_playlists": "Playlists",
   "service.media_manager.scan_start": "Scanning volumes…",
-  "service.media_manager.scan_done": "Scan done — {n} unreferenced file(s), to import in “Integrity and settings”"
+  "service.media_manager.scan_done": "Scan done — {n} unreferenced file(s), to import in “Integrity and settings”",
+  "service.media_manager.lead2": "Every media item in the database, wherever it is. Click a row to select it, right-click for its actions.",
+  "service.media_manager.hint2": "Click: select (Ctrl: add, Shift: range, Ctrl+A: all). Right-click: actions. Drag media onto a bin, or into another panel showing a bin, to file them there.",
+  "service.media_manager.panel_add": "+ Panel",
+  "service.media_manager.panel_layout": "Layout",
+  "service.media_manager.panel_auto": "Auto (by screen)",
+  "service.media_manager.panel_row": "Side by side",
+  "service.media_manager.panel_col": "Stacked",
+  "service.media_manager.panel_close": "Close panel",
+  "service.media_manager.panel_resize": "Resize panels",
+  "service.media_manager.panel_n": "Panel {n}",
+  "service.media_manager.panel_prev": "Move before",
+  "service.media_manager.panel_next": "Move after",
+  "service.media_manager.panel_max": "6 panels at most",
+  "service.media_manager.send_none_multi": "(no player: nothing to send for several media)"
 }

@@ -20,7 +20,7 @@ import xml.etree.ElementTree as ET
 
 log = logging.getLogger(__name__)
 
-PLUGIN_VERSION = "0.2.0"
+PLUGIN_VERSION = "0.3.0"
 
 _MEDIA_EXTS = (".mp4", ".mkv", ".mov", ".avi", ".ts", ".m4v", ".wav", ".mxf", ".mp3", ".aac")
 # Défaut du bind média (cohérent avec deploy_compute et le service files) quand le nœud n'a pas
@@ -338,27 +338,18 @@ def _all_assets():
     return out
 
 
-# ─── Bins virtuels (rangement sans toucher l'arborescence) ────────────────────
+# ─── Cache des métadonnées ────────────────────────────────────────────────────
+# Les bins de l'ancien Gestionnaire (tables `media_bins` / `media_bin_items` de la base principale,
+# clé nœud + chemin) ont été repris dans la base des médias puis RETIRÉS (2026-10-11) :
+# app/media_registry.py:migrate_legacy_bins / drop_legacy_bins. Ne pas les recréer ici.
 def _ensure_tables():
     from app.database import get_db
     with get_db() as db:
-        db.execute("CREATE TABLE IF NOT EXISTS media_bins ("
-                   "id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, created_at TEXT)")
-        db.execute("CREATE TABLE IF NOT EXISTS media_bin_items ("
-                   "bin_id INTEGER NOT NULL, node_id INTEGER NOT NULL, path TEXT NOT NULL, "
-                   "added_at TEXT, UNIQUE(bin_id, node_id, path))")
         # Cache des métadonnées (sidecar OU ffprobe) keyé sur (nœud, chemin) + invalidé par
         # (mtime, size) : ffprobe ne tourne qu'UNE fois par fichier tant qu'il ne change pas.
         db.execute("CREATE TABLE IF NOT EXISTS media_asset_cache ("
                    "node_id INTEGER NOT NULL, path TEXT NOT NULL, mtime INTEGER, size INTEGER, "
                    "source TEXT, meta_json TEXT, probed_at TEXT, PRIMARY KEY(node_id, path))")
-        # Migrations idempotentes : bins imbriqués (parent_id) + type d'item (clip|playlist).
-        bcols = [r[1] for r in db.execute("PRAGMA table_info(media_bins)")]
-        if "parent_id" not in bcols:
-            db.execute("ALTER TABLE media_bins ADD COLUMN parent_id INTEGER")
-        icols = [r[1] for r in db.execute("PRAGMA table_info(media_bin_items)")]
-        if "kind" not in icols:
-            db.execute("ALTER TABLE media_bin_items ADD COLUMN kind TEXT DEFAULT 'clip'")
         # Partages réseau : déplacés dans le service `storage` le 2026-10-10 (montés sur les
         # nœuds média, accès PAR DOSSIER). Les anciennes tables `ext_shares`/`ext_share_acl`
         # n'y sont plus créées ; `storage` les reprend si elles existent.
@@ -394,40 +385,6 @@ def _cache_store(rows):
             "(node_id, path, mtime, size, source, meta_json, probed_at) VALUES (?,?,?,?,?,?,?)",
             [(nid, p, mt, sz, src, json.dumps(meta), now) for (nid, p, mt, sz, src, meta) in rows])
         db.commit()
-
-
-def _bins_with_items():
-    from app.database import get_db
-    _ensure_tables()
-    with get_db() as db:
-        bins = [dict(r) for r in db.execute("SELECT * FROM media_bins ORDER BY name").fetchall()]
-        items = [dict(r) for r in db.execute("SELECT * FROM media_bin_items").fetchall()]
-    by_bin = {}
-    for it in items:
-        by_bin.setdefault(it["bin_id"], []).append(
-            {"node_id": it["node_id"], "path": it["path"], "kind": it.get("kind") or "clip"})
-    for b in bins:
-        b["items"] = by_bin.get(b["id"], [])
-        b["count"] = len(b["items"])
-        b["parent_id"] = b.get("parent_id")
-    return bins
-
-
-def _bin_descendants(bin_id):
-    """Ids du sous-arbre de `bin_id` (inclus). Pour l'anti-cycle et la suppression récursive."""
-    from app.database import get_db
-    children = {}
-    with get_db() as db:
-        for r in db.execute("SELECT id, parent_id FROM media_bins").fetchall():
-            children.setdefault(r["parent_id"], []).append(r["id"])
-    out, stack = set(), [bin_id]
-    while stack:
-        x = stack.pop()
-        if x in out:
-            continue
-        out.add(x)
-        stack += children.get(x, [])
-    return out
 
 
 # ─── Transfert inter-nœud (stream src→dest VIA l'orchestrateur) ───────────────
@@ -485,73 +442,7 @@ def register_routes(bp):
                  for n in db_get_nodes() if n.get("host")]
         assets = _all_assets()
         playlists = _all_playlists()
-        bins = _bins_with_items()
-        # Appartenance aux bins par item (clé node_id|path, clips ET playlists).
-        membership = {}
-        for b in bins:
-            for it in b["items"]:
-                membership.setdefault("%s|%s" % (it["node_id"], it["path"]), []).append(b["id"])
-        for a in assets + playlists:
-            a["bins"] = membership.get("%s|%s" % (a["node_id"], a["path"]), [])
-        return jsonify({"assets": assets, "playlists": playlists, "nodes": nodes, "bins": bins})
-
-    @bp.route("/api/media-manager/bins", methods=["POST"])
-    @require_perm("media.manage")
-    def media_bin_create():
-        import datetime
-        from flask import request
-        from app.database import get_db
-        d = request.json or {}
-        name = (d.get("name") or "").strip()
-        if not name:
-            return jsonify({"error": "nom requis"}), 400
-        parent_id = d.get("parent_id")
-        _ensure_tables()
-        with get_db() as db:
-            cur = db.execute("INSERT INTO media_bins (name, parent_id, created_at) VALUES (?, ?, ?)",
-                             (name, parent_id, datetime.datetime.now().isoformat(timespec="seconds")))
-            db.commit()
-            return jsonify({"ok": True, "id": cur.lastrowid})
-
-    @bp.route("/api/media-manager/bins/<int:bin_id>", methods=["PATCH"])
-    @require_perm("media.manage")
-    def media_bin_patch(bin_id):
-        from flask import request
-        from app.database import get_db
-        d = request.json or {}
-        _ensure_tables()
-        sets, args = [], []
-        if "name" in d:
-            nm = (d.get("name") or "").strip()
-            if not nm:
-                return jsonify({"error": "nom vide"}), 400
-            sets.append("name=?"); args.append(nm)
-        if "parent_id" in d:
-            pid = d.get("parent_id")
-            if pid is not None:
-                if pid == bin_id or pid in _bin_descendants(bin_id):
-                    return jsonify({"error": "déplacement invalide (cycle)"}), 400
-            sets.append("parent_id=?"); args.append(pid)
-        if not sets:
-            return jsonify({"ok": True})
-        args.append(bin_id)
-        with get_db() as db:
-            db.execute("UPDATE media_bins SET %s WHERE id=?" % ", ".join(sets), args)
-            db.commit()
-        return jsonify({"ok": True})
-
-    @bp.route("/api/media-manager/bins/<int:bin_id>", methods=["DELETE"])
-    @require_perm("media.manage")
-    def media_bin_delete(bin_id):
-        from app.database import get_db
-        _ensure_tables()
-        ids = list(_bin_descendants(bin_id))      # sous-arbre complet
-        ph = ",".join("?" * len(ids))
-        with get_db() as db:
-            db.execute("DELETE FROM media_bin_items WHERE bin_id IN (%s)" % ph, ids)
-            db.execute("DELETE FROM media_bins WHERE id IN (%s)" % ph, ids)
-            db.commit()
-        return jsonify({"ok": True})
+        return jsonify({"assets": assets, "playlists": playlists, "nodes": nodes})
 
     @bp.route("/api/media-manager/reindex", methods=["POST"])
     @require_perm("media.manage")
@@ -590,29 +481,6 @@ def register_routes(bp):
         threading.Thread(target=_run, daemon=True).start()
         return jsonify({"ok": True, "count": len(jobs)})
 
-    @bp.route("/api/media-manager/bins/<int:bin_id>/items", methods=["POST", "DELETE"])
-    @require_perm("media.manage")
-    def media_bin_items(bin_id):
-        import datetime
-        from flask import request
-        from app.database import get_db
-        d = request.json or {}
-        node_id, path = d.get("node_id"), (d.get("path") or "").strip()
-        if node_id is None or not path:
-            return jsonify({"error": "node_id et path requis"}), 400
-        _ensure_tables()
-        with get_db() as db:
-            if request.method == "DELETE":
-                db.execute("DELETE FROM media_bin_items WHERE bin_id=? AND node_id=? AND path=?",
-                           (bin_id, node_id, path))
-            else:
-                kind = d.get("kind") or "clip"
-                db.execute("INSERT OR IGNORE INTO media_bin_items (bin_id, node_id, path, kind, added_at) "
-                           "VALUES (?, ?, ?, ?, ?)",
-                           (bin_id, node_id, path, kind, datetime.datetime.now().isoformat(timespec="seconds")))
-            db.commit()
-        return jsonify({"ok": True})
-
     @bp.route("/api/media-manager/rename", methods=["POST"])
     @require_perm("media.manage")
     def media_rename():
@@ -637,7 +505,6 @@ def register_routes(bp):
         _ensure_tables()
         with get_db() as db:
             db.execute("DELETE FROM media_asset_cache WHERE node_id=? AND path=?", (node["id"], path))
-            db.execute("UPDATE media_bin_items SET path=? WHERE node_id=? AND path=?", (new_rel, node["id"], path))
             db.commit()
         return jsonify({"ok": True, "path": new_rel})
 
