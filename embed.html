@@ -18,7 +18,9 @@
 <style>
 #mm-embed { display:flex; flex-direction:column; gap:10px; margin-top:10px; }
 .mm-tools { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-.mm-tools .meta { margin-right:auto; }
+.mm-tools .mm-lead { margin-right:auto; }
+/* Libellé « Disposition » COLLÉ à sa liste (2026-10-12 : la marge auto du texte d'intro s'appliquait aussi à lui). */
+.mm-tools .mm-field { display:inline-flex; gap:6px; align-items:center; }
 .mm-tools select { background:var(--bg-input); color:var(--text); border:1px solid var(--border-soft); border-radius:4px; padding:4px 7px; font:inherit; }
 .mm-panels { display:flex; flex-direction:column; min-height:360px; }
 .mm-panels > * { flex:1 1 0; }
@@ -63,9 +65,9 @@
 
 <div id="mm-embed">
   <div class="mm-tools">
-    <span class="meta" data-i18n="service.media_manager.lead2">Tous les médias de la base, où qu'ils soient. Clic sur une ligne pour la sélectionner, clic droit pour ses actions.</span>
+    <span class="meta mm-lead" data-i18n="service.media_manager.lead2">Tous les médias de la base, où qu'ils soient. Clic sur une ligne pour la sélectionner, clic droit pour ses actions.</span>
     <button class="btn" type="button" id="mm-add-panel" data-i18n="service.media_manager.panel_add">+ Panneau</button>
-    <label class="meta" for="mm-dir"><span data-i18n="service.media_manager.panel_layout">Disposition</span></label>
+    <span class="mm-field"><label class="meta" for="mm-dir"><span data-i18n="service.media_manager.panel_layout">Disposition</span></label>
     <select id="mm-dir">
       <option value="auto" data-i18n="service.media_manager.panel_auto">Auto (selon l'écran)</option>
       <option value="one" data-i18n="service.media_manager.panel_one">1 panneau</option>
@@ -74,7 +76,7 @@
       <option value="grid4" data-i18n="service.media_manager.panel_grid4">2 + 2 (grille)</option>
       <option value="one_two" data-i18n="service.media_manager.panel_one_two">1 + 2 (un grand à gauche)</option>
       <option value="custom" disabled data-i18n="service.media_manager.panel_custom">Personnalisée</option>
-    </select>
+    </select></span>
     <button class="btn" type="button" id="mm-scan" data-i18n="service.media_manager.scan">Analyser les volumes</button>
     <a class="btn" href="/settings#media_registry" data-i18n="service.media_manager.integrity">Intégrité et réglages…</a>
   </div>
