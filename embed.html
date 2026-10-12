@@ -4,38 +4,61 @@
      y ajoute ses actions : envoyer vers un Player / des Images fixes, copier vers un nœud (copie
      vérifiée), transcoder, importer un fichier de serveur réseau vers un nœud, onglet Playlists.
 
-     PANNEAUX : un ou plusieurs, chacun avec SA bibliothèque (onglet, bin, recherche, sélection), pour
-     ranger par glisser-déposer de l'un à l'autre (sur un bin du voisin, ou dans sa liste quand il
-     affiche un bin manuel). Côte à côte ou l'un sous l'autre (« auto » : selon la largeur), déplaçables,
-     redimensionnables par les séparateurs ; disposition retenue PAR POSTE (localStorage). Le tout
-     occupe la hauteur disponible de la page.
+     PANNEAUX : un ou plusieurs (6 au plus), chacun avec SA bibliothèque (onglet, bin, recherche,
+     sélection), pour ranger par glisser-déposer de l'un à l'autre. Disposition en MOSAÏQUE : un ARBRE
+     de découpes (un nœud = un panneau, ou une découpe ligne/colonne de sous-nœuds avec leurs tailles)
+     — 2 en haut + 2 en bas, 1 grand à gauche + 2 empilés, etc. Pas de fenêtres flottantes : elles se
+     chevauchent, masquent le contenu et gênent le glisser de médias d'un panneau à l'autre.
+     On DÉPLACE un panneau en glissant sa barre de titre sur un autre (bords = s'y accoler, centre =
+     échanger), ou au clavier par son menu « Déplacer » ; séparateurs redimensionnables (souris,
+     tactile, flèches). Écran étroit : repli en une colonne, l'arbre enregistré n'est pas touché.
+     Disposition retenue PAR POSTE (localStorage). Le tout occupe la hauteur disponible de la page.
+     La logique d'arbre est PURE (bloc mm-layout-core) : tests/verif_media_manager_layout.py l'exécute.
      N'auto-charge PAS : l'appelant invoque window.mmLoad(). -->
 <style>
 #mm-embed { display:flex; flex-direction:column; gap:10px; margin-top:10px; }
 .mm-tools { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
 .mm-tools .meta { margin-right:auto; }
 .mm-tools select { background:var(--bg-input); color:var(--text); border:1px solid var(--border-soft); border-radius:4px; padding:4px 7px; font:inherit; }
-.mm-panels { display:flex; min-height:360px; gap:0; }
-.mm-panels[data-dir="row"] { flex-direction:row; }
-.mm-panels[data-dir="col"] { flex-direction:column; }
-.mm-panel { display:flex; flex-direction:column; min-width:0; min-height:0; flex:1 1 0; }
-.mm-ph { display:flex; align-items:center; gap:4px; padding:3px 4px 3px 10px; font-size:0.78em; color:var(--text-muted);
-    border:1px solid var(--border-soft); border-bottom:0; border-radius:8px 8px 0 0; background:var(--bg-input); }
-.mm-ph-t { margin-right:auto; font-weight:600; letter-spacing:0.3px; }
-.mm-ph .btn { font-size:0.95em; padding:1px 7px; min-height:0; margin:0; }
-.mm-ph .btn:disabled { opacity:0.35; }
+.mm-panels { display:flex; flex-direction:column; min-height:360px; }
+.mm-panels > * { flex:1 1 0; }
+.mm-node { display:flex; min-width:0; min-height:0; }
+.mm-node[data-dir="row"] { flex-direction:row; }
+.mm-node[data-dir="col"] { flex-direction:column; }
+.mm-panel { display:flex; flex-direction:column; min-width:0; min-height:0; position:relative; }
+.mm-ph { display:flex; align-items:center; gap:4px; padding:3px 4px 3px 6px; font-size:0.78em; color:var(--text-muted);
+    border:1px solid var(--border-soft); border-bottom:0; border-radius:8px 8px 0 0; background:var(--bg-input); cursor:grab; user-select:none; }
+.mm-ph:active { cursor:grabbing; }
+.mm-grip { opacity:0.6; font-size:1.1em; line-height:1; }
+.mm-ph-t { margin-right:auto; font-weight:600; letter-spacing:0.3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.mm-ph .btn { font-size:0.95em; padding:1px 7px; min-height:0; margin:0; cursor:pointer; }
+.mm-ph .btn:disabled { opacity:0.35; cursor:default; }
 .mm-panels.single .mm-ph { display:none; }
 .mm-panels:not(.single) .mm-pbody > .ml { border-top-left-radius:0; border-top-right-radius:0; }
 .mm-pbody { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
 .mm-pbody > .ml { flex:1 1 auto; }
+.mm-panel.mm-dragging { opacity:0.55; }
+/* Aperçu de dépôt d'un PANNEAU : la moitié qu'il occuperait, ou tout le panneau pour un échange. */
+.mm-drop { position:absolute; z-index:20; pointer-events:none; border:2px dashed var(--accent); border-radius:8px;
+    background:color-mix(in srgb, var(--accent) 18%, transparent); display:flex; align-items:center; justify-content:center;
+    color:var(--text-strong); font-weight:600; font-size:0.85em; }
+.mm-drop[data-z="left"]   { left:0; top:0; bottom:0; width:50%; }
+.mm-drop[data-z="right"]  { right:0; top:0; bottom:0; width:50%; }
+.mm-drop[data-z="top"]    { left:0; right:0; top:0; height:50%; }
+.mm-drop[data-z="bottom"] { left:0; right:0; bottom:0; height:50%; }
+.mm-drop[data-z="center"] { left:12%; right:12%; top:12%; bottom:12%; }
 .mm-split { flex:none; background:transparent; position:relative; touch-action:none; }
 .mm-split::after { content:""; position:absolute; border-radius:2px; background:var(--border-soft); }
 .mm-split:hover::after, .mm-split.on::after, .mm-split:focus-visible::after { background:var(--accent); }
 .mm-split:focus { outline:none; }
-.mm-panels[data-dir="row"] > .mm-split { width:10px; cursor:col-resize; }
-.mm-panels[data-dir="row"] > .mm-split::after { top:40%; bottom:40%; left:4px; width:2px; }
-.mm-panels[data-dir="col"] > .mm-split { height:10px; cursor:row-resize; }
-.mm-panels[data-dir="col"] > .mm-split::after { left:40%; right:40%; top:4px; height:2px; }
+.mm-node[data-dir="row"] > .mm-split { width:10px; cursor:col-resize; }
+.mm-node[data-dir="row"] > .mm-split::after { top:40%; bottom:40%; left:4px; width:2px; }
+.mm-node[data-dir="col"] > .mm-split { height:10px; cursor:row-resize; }
+.mm-node[data-dir="col"] > .mm-split::after { left:40%; right:40%; top:4px; height:2px; }
+/* Repli étroit : une colonne, chaque panneau garde une hauteur utilisable, la page défile. */
+.mm-panels.narrow { height:auto !important; }
+.mm-panels.narrow .mm-panel { min-height:440px; }
+.mm-mvmenu { position:fixed; z-index:60; }
 </style>
 
 <div id="mm-embed">
@@ -45,15 +68,19 @@
     <label class="meta" for="mm-dir"><span data-i18n="service.media_manager.panel_layout">Disposition</span></label>
     <select id="mm-dir">
       <option value="auto" data-i18n="service.media_manager.panel_auto">Auto (selon l'écran)</option>
-      <option value="row" data-i18n="service.media_manager.panel_row">Côte à côte</option>
-      <option value="col" data-i18n="service.media_manager.panel_col">L'un sous l'autre</option>
+      <option value="one" data-i18n="service.media_manager.panel_one">1 panneau</option>
+      <option value="row2" data-i18n="service.media_manager.panel_row2">2 côte à côte</option>
+      <option value="col2" data-i18n="service.media_manager.panel_col2">2 l'un sous l'autre</option>
+      <option value="grid4" data-i18n="service.media_manager.panel_grid4">2 + 2 (grille)</option>
+      <option value="one_two" data-i18n="service.media_manager.panel_one_two">1 + 2 (un grand à gauche)</option>
+      <option value="custom" disabled data-i18n="service.media_manager.panel_custom">Personnalisée</option>
     </select>
     <button class="btn" type="button" id="mm-scan" data-i18n="service.media_manager.scan">Analyser les volumes</button>
     <a class="btn" href="/settings#media_registry" data-i18n="service.media_manager.integrity">Intégrité et réglages…</a>
   </div>
-  <div id="mm-panels" class="mm-panels single" data-dir="row"></div>
+  <div id="mm-panels" class="mm-panels single"></div>
+  <div class="ml-menu mm-mvmenu" id="mm-mvmenu" role="menu" hidden></div>
 </div>
-
 <script>
 (function(){
   const _mmT = (k, repli) => { const v = window.t ? window.t(k) : k; return (v && v !== k) ? v : (repli !== undefined ? repli : k); };
@@ -145,100 +172,363 @@
     return ref.ml;
   }
 
-  // ── Panneaux ──────────────────────────────────────────────────────────────────────────────
-  const KEY = 'mm.layout';
-  const PANELS = new Map();            // id → {el, body, ml}
-  let LAYOUT = null;
-  function loadLayout(){
-    let l = null;
-    try{ l = JSON.parse(localStorage.getItem(KEY) || 'null'); }catch(e){}
-    if(!l || !Array.isArray(l.panels) || !l.panels.length) l = {dir:'auto', panels:[{id:1, size:1}]};
-    l.panels = l.panels.filter(p => p && p.id).map(p => ({id:+p.id, size: p.size > 0 ? +p.size : 1})).slice(0, 6);
-    if(!l.panels.length) l.panels = [{id:1, size:1}];
-    if(!['auto','row','col'].includes(l.dir)) l.dir = 'auto';
-    return l;
-  }
-  const saveLayout = () => { try{ localStorage.setItem(KEY, JSON.stringify(LAYOUT)); }catch(e){} };
-  const box = () => document.getElementById('mm-panels');
-  const effDir = () => LAYOUT.dir !== 'auto' ? LAYOUT.dir : (box().clientWidth >= 1100 ? 'row' : 'col');
+  // ── Panneaux : logique d'ARBRE, pure (aucun DOM) ─────────────────────────────────────────
+  // Un nœud est soit un panneau {id}, soit une découpe {dir:'row'|'col'|'auto', kids, sizes}.
+  // 'auto' n'existe qu'à la RACINE (préréglage « Auto ») : son sens se résout à l'affichage selon
+  // la largeur, et se FIGE à la première modification à la main. Les tailles sont relatives (flex),
+  // normalisées à une moyenne de 1. Toute opération rend un arbre NEUF, normalisé — jamais muté.
+  // Ce bloc est extrait et exécuté tel quel par tests/verif_media_manager_layout.py : rien d'autre
+  // que du JS pur entre les deux marqueurs.
+  /* mm-layout-core:begin */
+  const MMLayout = (function(){
+    const MAX = 6;
+    const isLeaf = n => !!n && !Array.isArray(n.kids);
+    const leaf = id => ({id});
+    const split = (dir, kids, sizes) => ({dir, kids, sizes: sizes || kids.map(() => 1)});
+    function ids(n, out){ out = out || []; if(!n) return out; if(isLeaf(n)) out.push(n.id); else n.kids.forEach(k => ids(k, out)); return out; }
+    const nextId = n => Math.max(0, ...ids(n)) + 1;
+    const sum = a => a.reduce((s, v) => s + v, 0);
 
+    // Arbre venu du localStorage : non fiable. Ids entiers > 0 uniques, MAX panneaux, découpe à un
+    // seul enfant remplacée par l'enfant, découpe dans le MÊME sens que son parent fondue dans
+    // celui-ci (tailles réparties) — c'est ce qui « simplifie » l'arbre après une fermeture.
+    function normalize(n){
+      const seen = new Set();
+      function walk(x, root){
+        if(!x || typeof x !== 'object') return null;
+        if(!Array.isArray(x.kids)){
+          const id = Math.floor(+x.id);
+          if(!(id > 0) || seen.has(id) || seen.size >= MAX) return null;
+          seen.add(id); return {id};
+        }
+        const dir = (x.dir === 'row' || x.dir === 'col' || (root && x.dir === 'auto')) ? x.dir : 'col';
+        const kids = [], sizes = [];
+        x.kids.forEach((k, i) => {
+          const c = walk(k, false); if(!c) return;
+          const v = Array.isArray(x.sizes) ? +x.sizes[i] : 1, s = (v > 0 && isFinite(v)) ? v : 1;
+          if(!isLeaf(c) && c.dir === dir){ const t = sum(c.sizes); c.kids.forEach((g, j) => { kids.push(g); sizes.push(s * c.sizes[j] / t); }); }
+          else { kids.push(c); sizes.push(s); }
+        });
+        if(!kids.length) return null;
+        if(kids.length === 1) return kids[0];
+        const t = sum(sizes);
+        return {dir, kids, sizes: sizes.map(v => v * kids.length / t)};
+      }
+      return walk(n, true);
+    }
+    // Fige la racine 'auto' dans le sens affiché (avant toute modification à la main).
+    const freeze = (n, autoDir) => (n && !isLeaf(n) && n.dir === 'auto') ? normalize({...n, dir:autoDir}) : n;
+
+    // Accole le panneau `newId` au côté `side` du panneau `targetId`, en découpant ce dernier.
+    const SIDES = {left:['row', 0], right:['row', 1], top:['col', 0], bottom:['col', 1]};
+    function insert(tree, targetId, newId, side){
+      const sd = SIDES[side];
+      if(!sd || ids(tree).includes(newId) || !ids(tree).includes(targetId) || ids(tree).length >= MAX) return tree;
+      const [dir, after] = sd;
+      // La feuille devient une découpe à deux moitiés ; si le parent est déjà dans ce sens, la
+      // normalisation la fond dans celui-ci (un frère de plus, pas une découpe imbriquée).
+      const walk = n => isLeaf(n) ? (n.id === targetId ? split(dir, after ? [n, leaf(newId)] : [leaf(newId), n]) : n)
+                                  : {dir:n.dir, kids:n.kids.map(walk), sizes:n.sizes.slice()};
+      return normalize(walk(tree));
+    }
+    // Retire un panneau : sa place va à son voisin immédiat (celui d'avant, sinon celui d'après).
+    // Le dernier panneau ne se retire pas.
+    function remove(tree, id){
+      if(!ids(tree).includes(id) || ids(tree).length < 2) return tree;
+      function walk(n){
+        if(isLeaf(n)) return n.id === id ? null : n;
+        const kids = [], sizes = []; let pending = 0;
+        n.kids.forEach((k, i) => {
+          const c = walk(k);
+          if(c){ kids.push(c); sizes.push(n.sizes[i] + pending); pending = 0; }
+          else if(sizes.length) sizes[sizes.length - 1] += n.sizes[i];
+          else pending += n.sizes[i];
+        });
+        return kids.length ? {dir:n.dir, kids, sizes} : null;
+      }
+      return normalize(walk(tree));
+    }
+    function swap(tree, a, b){
+      if(a === b) return tree;
+      const walk = n => isLeaf(n) ? {id: n.id === a ? b : n.id === b ? a : n.id} : {dir:n.dir, kids:n.kids.map(walk), sizes:n.sizes.slice()};
+      return normalize(walk(tree));
+    }
+    // Déplace `src` sur `target` : centre = échange, bord = s'y accoler.
+    function move(tree, src, target, side){
+      const all = ids(tree);
+      if(src === target || !all.includes(src) || !all.includes(target)) return tree;
+      if(side === 'center') return swap(tree, src, target);
+      if(!SIDES[side]) return tree;
+      return insert(remove(tree, src), target, src, side);
+    }
+
+    // Préréglages : réutilisent les panneaux existants dans l'ordre d'affichage (leur état est
+    // gardé), en créent si besoin ; ceux en trop sont fermés.
+    const PRESET_N = {one:1, auto:2, row2:2, col2:2, grid4:4, one_two:3};
+    function preset(name, have){
+      const n = PRESET_N[name]; if(!n) return null;
+      const pool = (have || []).slice(0, n); let nx = Math.max(0, ...(have || [])) + 1;
+      while(pool.length < n) pool.push(nx++);
+      const L = pool.map(leaf);
+      switch(name){
+        case 'one': return L[0];
+        case 'auto': return split('auto', L);
+        case 'row2': return split('row', L);
+        case 'col2': return split('col', L);
+        case 'grid4': return split('col', [split('row', [L[0], L[1]]), split('row', [L[2], L[3]])]);
+        case 'one_two': return split('row', [L[0], split('col', [L[1], L[2]])]);
+      }
+      return null;
+    }
+    // Quel préréglage cet arbre est-il ? Par la FORME seule (une taille retouchée reste « 2 côte à
+    // côte ») ; toute autre forme → 'custom'.
+    const shape = n => isLeaf(n) ? 'P' : n.dir + '(' + n.kids.map(shape).join(',') + ')';
+    function detect(tree){
+      const s = shape(tree);
+      for(const p of Object.keys(PRESET_N)) if(shape(preset(p, [])) === s) return p;
+      return 'custom';
+    }
+
+    // Géométrie : rectangle de chaque panneau pour une boîte w×h (séparateurs de `gap` px).
+    function rects(n, w, h, autoDir, gap){
+      gap = gap || 0; const out = {};
+      (function go(n, x, y, w, h){
+        if(isLeaf(n)){ out[n.id] = {x, y, w, h}; return; }
+        const row = (n.dir === 'auto' ? autoDir : n.dir) === 'row', t = sum(n.sizes);
+        const avail = (row ? w : h) - gap * (n.kids.length - 1); let p = row ? x : y;
+        n.kids.forEach((k, i) => { const e = avail * n.sizes[i] / t;
+          if(row) go(k, p, y, e, h); else go(k, x, p, w, e); p += e + gap; });
+      })(n, 0, 0, w, h);
+      return out;
+    }
+    // « + Panneau » : découper le plus GRAND panneau, dans son sens le plus long.
+    function largest(tree, w, h, autoDir, gap){
+      const r = rects(tree, w, h, autoDir, gap); let best = null;
+      ids(tree).forEach(id => { const q = r[id]; if(!best || q.w * q.h > best.w * best.h + 1e-6) best = {id, w:q.w, h:q.h}; });
+      return best && {id:best.id, side: best.w >= best.h ? 'right' : 'bottom'};
+    }
+    // Encombrement minimal d'un sous-arbre sur un axe ('w' | 'h'), pour borner les séparateurs.
+    function minExtent(n, axis, min, gap, autoDir){
+      if(isLeaf(n)) return min[axis];
+      const row = (n.dir === 'auto' ? autoDir : n.dir) === 'row', along = (axis === 'w') === row;
+      const m = n.kids.map(k => minExtent(k, axis, min, gap, autoDir));
+      return along ? sum(m) + gap * (m.length - 1) : Math.max(...m);
+    }
+    // Séparateur entre les enfants i-1 et i, déplacé de `d` px ; pa/pb = leurs tailles en px.
+    // La somme des deux tailles relatives est conservée ; chacun garde son minimum.
+    function resizePair(sizes, i, pa, pb, d, minA, minB){
+      const tot = sizes[i - 1] + sizes[i], px = pa + pb; if(!(px > 0)) return sizes.slice();
+      const na = (minA + minB > px) ? px * minA / (minA + minB) : Math.max(minA, Math.min(px - minB, pa + d));
+      const out = sizes.slice(); out[i - 1] = tot * na / px; out[i] = tot - out[i - 1];
+      return out;
+    }
+    // Où lâcher un panneau, selon la position du pointeur dans le panneau visé : le quart le plus
+    // proche d'un bord = ce bord, sinon le centre (échange).
+    function dropZone(x, y, w, h){
+      const fx = x / w, fy = y / h;
+      const d = [['left', fx], ['right', 1 - fx], ['top', fy], ['bottom', 1 - fy]].sort((a, b) => a[1] - b[1])[0];
+      return d[1] < 0.25 ? d[0] : 'center';
+    }
+    // Lecture de l'enregistrement : format courant {v:2, tree}, ou ancien `mm.layout`
+    // {dir:'auto'|'row'|'col', panels:[{id,size}]} migré en silence. Défaut : un panneau.
+    function migrate(raw){
+      if(raw && raw.v === 2){ const t = normalize(raw.tree); if(t) return t; }
+      if(raw && Array.isArray(raw.panels)){
+        const ps = raw.panels.filter(p => p && typeof p === 'object');
+        const dir = ['auto', 'row', 'col'].includes(raw.dir) ? raw.dir : 'auto';
+        const t = normalize(split(dir, ps.map(p => leaf(p.id)), ps.map(p => +p.size)));
+        if(t) return t;
+      }
+      return leaf(1);
+    }
+    return {MAX, isLeaf, leaf, split, ids, nextId, normalize, freeze, insert, remove, swap, move,
+            preset, detect, rects, largest, minExtent, resizePair, dropZone, migrate};
+  })();
+  /* mm-layout-core:end */
+
+  // ── Panneaux : affichage ──────────────────────────────────────────────────────────────────
+  const KEY = 'mm.layout';
+  const MIN = {w:280, h:220}, GAP = 10, NARROW = 720, PANEL_MIME = 'application/x-bobi-mm-panel';
+  const PANELS = new Map();            // id → {el, body, ml, drop}
+  let TREE = null, MODE = '', DRAG_PID = null;
+  const box = () => document.getElementById('mm-panels');
+  const autoDir = () => box().clientWidth >= 1100 ? 'row' : 'col';
+  // Étroit : sous ~720 px, ou quand la mosaïque ne tient pas en largeur avec ses minimums.
+  const isNarrow = () => { const w = box().clientWidth; return w > 0 && (w < NARROW || w < MMLayout.minExtent(TREE, 'w', MIN, GAP, autoDir())); };
+  const save = () => { try{ localStorage.setItem(KEY, JSON.stringify({v:2, tree:TREE})); }catch(e){} };
+  const L = (k, d) => _mmT('service.media_manager.' + k, d);
+
+  function dragDone(){ DRAG_PID = null; PANELS.forEach(Q => { Q.drop.hidden = true; Q.el.classList.remove('mm-dragging'); }); }
   function createPanel(id){
     const el = document.createElement('section');
     el.className = 'mm-panel'; el.dataset.pid = id;
-    el.innerHTML = `<div class="mm-ph"><span class="mm-ph-t"></span>
-        <button type="button" class="btn" data-mv="-1"></button><button type="button" class="btn" data-mv="1"></button>
-        <button type="button" class="btn" data-close title="${esc(_mmT('service.media_manager.panel_close','Fermer le panneau'))}" aria-label="${esc(_mmT('service.media_manager.panel_close','Fermer le panneau'))}">×</button></div>
-      <div class="mm-pbody"></div>`;
-    const P = {el, body:el.querySelector('.mm-pbody'), ml:null};
-    el.querySelector('.mm-ph').onclick = e => {
-      const b = e.target.closest('button'); if(!b) return;
-      const i = LAYOUT.panels.findIndex(p => p.id === id);
-      if(b.dataset.close != null){ if(LAYOUT.panels.length > 1){ LAYOUT.panels.splice(i, 1); renderLayout(); } return; }
-      const j = i + (+b.dataset.mv); if(j < 0 || j >= LAYOUT.panels.length) return;
-      [LAYOUT.panels[i], LAYOUT.panels[j]] = [LAYOUT.panels[j], LAYOUT.panels[i]]; renderLayout();
+    const b = (act, txt, k, d) => `<button type="button" class="btn" data-act="${act}" title="${esc(L(k, d))}" aria-label="${esc(L(k, d))}">${txt}</button>`;
+    el.innerHTML = `<div class="mm-ph" draggable="true" title="${esc(L('panel_drag_hint', 'Glisser la barre sur un autre panneau pour le déplacer'))}">
+        <span class="mm-grip" aria-hidden="true">⠿</span><span class="mm-ph-t"></span>
+        ${b('split-row', '↔', 'panel_split_row', 'Découper ↔ (panneau à côté)')}${b('split-col', '↕', 'panel_split_col', 'Découper ↕ (panneau dessous)')}
+        ${b('move', '✥', 'panel_move', 'Déplacer…')}${b('close', '×', 'panel_close', 'Fermer le panneau')}</div>
+      <div class="mm-pbody"></div><div class="mm-drop" hidden></div>`;
+    const P = {el, body:el.querySelector('.mm-pbody'), drop:el.querySelector('.mm-drop'), ml:null};
+    const ph = el.querySelector('.mm-ph');
+    ph.onclick = e => {
+      const btn = e.target.closest('button[data-act]'); if(!btn) return;
+      const a = btn.dataset.act;
+      if(a === 'close') edit(t => MMLayout.remove(t, id));
+      else if(a === 'split-row' || a === 'split-col') addPanel(id, a === 'split-row' ? 'right' : 'bottom');
+      else if(a === 'move') openMoveMenu(id, btn);
     };
+    // Glisser de PANNEAU : type de transfert propre, que la bibliothèque ignore (elle n'accepte que
+    // application/x-bobi-asset) ; réciproquement on ignore tout glisser qui n'est pas le nôtre.
+    ph.addEventListener('dragstart', e => {
+      DRAG_PID = id; el.classList.add('mm-dragging');
+      e.dataTransfer.setData(PANEL_MIME, String(id)); e.dataTransfer.effectAllowed = 'move';
+    });
+    ph.addEventListener('dragend', dragDone);
+    const ours = e => DRAG_PID != null && e.dataTransfer && [...e.dataTransfer.types].includes(PANEL_MIME);
+    const zoneOf = e => { const r = el.getBoundingClientRect(); return MMLayout.dropZone(e.clientX - r.left, e.clientY - r.top, r.width, r.height); };
+    el.addEventListener('dragover', e => {
+      if(!ours(e)) return;
+      e.preventDefault();
+      if(DRAG_PID === id){ e.dataTransfer.dropEffect = 'none'; P.drop.hidden = true; return; }
+      e.dataTransfer.dropEffect = 'move';
+      const z = zoneOf(e);
+      if(P.drop.dataset.z !== z || P.drop.hidden){
+        P.drop.dataset.z = z; P.drop.hidden = false;
+        P.drop.textContent = z === 'center' ? L('panel_drop_swap', 'Échanger') : L('panel_drop_here', 'Placer ici');
+      }
+    });
+    el.addEventListener('dragleave', e => { if(ours(e) && !el.contains(e.relatedTarget)) P.drop.hidden = true; });
+    el.addEventListener('drop', e => {
+      if(!ours(e)) return;
+      e.preventDefault(); e.stopPropagation();
+      // Fin du geste ICI aussi : le panneau source est déplacé dans le DOM par le rendu, son
+      // dragend n'est pas garanti.
+      const src = DRAG_PID, z = zoneOf(e); dragDone();
+      if(src !== id) edit(t => MMLayout.move(t, src, id, z));
+    });
     PANELS.set(id, P);
     P.ml = mountLib(P.body);
     return P;
   }
-  function splitter(i){
+
+  // Menu « Déplacer… » (clavier, et à défaut de glisser) : pour chaque autre panneau, s'y accoler
+  // d'un côté ou l'échanger.
+  const mvMenu = () => document.getElementById('mm-mvmenu');
+  let _mvBack = null;
+  function closeMoveMenu(refocus){ const m = mvMenu(); if(m.hidden) return; m.hidden = true; if(refocus && _mvBack) _mvBack.focus(); }
+  function openMoveMenu(id, btn){
+    const m = mvMenu(), order = MMLayout.ids(TREE), items = [];
+    const sides = [['left', L('panel_move_left', 'À sa gauche')], ['right', L('panel_move_right', 'À sa droite')],
+                   ['top', L('panel_move_top', 'Au-dessus')], ['bottom', L('panel_move_bottom', 'En dessous')],
+                   ['center', L('panel_move_swap', 'Échanger avec lui')]];
+    order.forEach((o, i) => { if(o === id) return;
+      items.push(`<div class="ml-menu-h">${esc(L('panel_n', 'Panneau {n}').replace('{n}', i + 1))}</div>`);
+      sides.forEach(([z, lab]) => items.push(`<button type="button" role="menuitem" class="ml-menu-it" data-t="${o}" data-z="${z}">${esc(lab)}</button>`)); });
+    m.innerHTML = items.join(''); m._src = id; _mvBack = btn; m.hidden = false;
+    const r = btn.getBoundingClientRect(), mw = m.offsetWidth || 240, mh = m.offsetHeight || 200;
+    m.style.left = Math.max(4, Math.min(r.right - mw, window.innerWidth - mw - 8)) + 'px';
+    m.style.top = (r.bottom + 4 + mh > window.innerHeight - 8 ? Math.max(4, r.top - mh - 4) : r.bottom + 4) + 'px';
+    const f = m.querySelector('.ml-menu-it'); if(f) f.focus({preventScroll:true});
+  }
+  function initMoveMenu(){
+    const m = mvMenu();
+    m.onclick = e => { const b = e.target.closest('.ml-menu-it'); if(!b) return;
+      const src = m._src; closeMoveMenu(false);
+      edit(t => MMLayout.move(t, src, +b.dataset.t, b.dataset.z));
+      const P = PANELS.get(src); if(P) P.el.querySelector('[data-act="move"]').focus(); };
+    m.addEventListener('keydown', e => {
+      if(e.key === 'Escape'){ e.preventDefault(); closeMoveMenu(true); return; }
+      if(e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      const its = [...m.querySelectorAll('.ml-menu-it')], i = its.indexOf(document.activeElement);
+      if(its.length){ e.preventDefault(); its[(i + (e.key === 'ArrowDown' ? 1 : its.length - 1)) % its.length].focus(); }
+    });
+    document.addEventListener('mousedown', e => { if(!m.hidden && !m.contains(e.target) && !e.target.closest('[data-act="move"]')) closeMoveMenu(false); }, true);
+    window.addEventListener('scroll', e => { if(!m.hidden && !m.contains(e.target)) closeMoveMenu(false); }, true);
+  }
+
+  // Séparateur entre les enfants i-1 et i de la découpe `n` (objet de l'arbre : ses tailles sont
+  // ajustées en place pendant le geste, puis enregistrées).
+  function splitter(n, i, dir){
     const s = document.createElement('div');
     s.className = 'mm-split'; s.tabIndex = 0; s.setAttribute('role', 'separator');
-    s.setAttribute('aria-label', _mmT('service.media_manager.panel_resize', 'Redimensionner les panneaux'));
+    s.setAttribute('aria-orientation', dir === 'row' ? 'vertical' : 'horizontal');
+    s.setAttribute('aria-label', L('panel_resize', 'Redimensionner les panneaux'));
+    const row = dir === 'row', ax = row ? 'w' : 'h';
+    const geom = () => { const ea = s.previousElementSibling, eb = s.nextElementSibling;
+      return {ea, eb, pa: row ? ea.offsetWidth : ea.offsetHeight, pb: row ? eb.offsetWidth : eb.offsetHeight,
+              minA: MMLayout.minExtent(n.kids[i - 1], ax, MIN, GAP, autoDir()), minB: MMLayout.minExtent(n.kids[i], ax, MIN, GAP, autoDir())}; };
+    const apply = (g, d) => { n.sizes = MMLayout.resizePair(n.sizes, i, g.pa, g.pb, d, g.minA, g.minB);
+      g.ea.style.flex = `${n.sizes[i - 1]} 1 0`; g.eb.style.flex = `${n.sizes[i]} 1 0`; };
     s.onpointerdown = e => {
       e.preventDefault(); s.setPointerCapture(e.pointerId); s.classList.add('on');
-      const a = LAYOUT.panels[i - 1], b = LAYOUT.panels[i], row = effDir() === 'row';
-      const ea = PANELS.get(a.id).el, eb = PANELS.get(b.id).el;
-      const pa = row ? ea.offsetWidth : ea.offsetHeight, pb = row ? eb.offsetWidth : eb.offsetHeight, tot = a.size + b.size;
-      const x0 = row ? e.clientX : e.clientY, MIN = 180;
-      s.onpointermove = ev => {
-        const d = (row ? ev.clientX : ev.clientY) - x0;
-        const na = Math.max(MIN, Math.min(pa + pb - MIN, pa + d));
-        a.size = tot * na / (pa + pb); b.size = tot - a.size;
-        ea.style.flex = `${a.size} 1 0`; eb.style.flex = `${b.size} 1 0`;
-      };
-      s.onpointerup = s.onpointercancel = () => { s.onpointermove = null; s.classList.remove('on'); saveLayout(); };
+      const g = geom(), x0 = row ? e.clientX : e.clientY;
+      s.onpointermove = ev => apply(g, (row ? ev.clientX : ev.clientY) - x0);
+      s.onpointerup = s.onpointercancel = () => { s.onpointermove = null; s.classList.remove('on'); save(); };
     };
     s.onkeydown = e => {
-      const row = effDir() === 'row', k = e.key;
-      const d = (row ? (k === 'ArrowLeft' ? -1 : k === 'ArrowRight' ? 1 : 0) : (k === 'ArrowUp' ? -1 : k === 'ArrowDown' ? 1 : 0));
+      const k = e.key, d = row ? (k === 'ArrowLeft' ? -1 : k === 'ArrowRight' ? 1 : 0) : (k === 'ArrowUp' ? -1 : k === 'ArrowDown' ? 1 : 0);
       if(!d) return;
-      e.preventDefault();
-      const a = LAYOUT.panels[i - 1], b = LAYOUT.panels[i], tot = a.size + b.size, step = tot * 0.05 * d;
-      a.size = Math.max(tot * 0.15, Math.min(tot * 0.85, a.size + step)); b.size = tot - a.size;
-      PANELS.get(a.id).el.style.flex = `${a.size} 1 0`; PANELS.get(b.id).el.style.flex = `${b.size} 1 0`; saveLayout();
+      e.preventDefault(); const g = geom(); apply(g, d * 0.05 * (g.pa + g.pb)); save();
     };
     return s;
   }
-  function renderLayout(){
-    const b = box(), dir = effDir(), n = LAYOUT.panels.length;
-    b.dataset.dir = dir; b.classList.toggle('single', n === 1);
-    b.querySelectorAll('.mm-split').forEach(x => x.remove());
-    const keep = new Set(LAYOUT.panels.map(p => p.id));
-    PANELS.forEach((P, id) => { if(!keep.has(id)){ try{ P.ml.destroy(); }catch(_){} P.el.remove(); PANELS.delete(id); } });
-    LAYOUT.panels.forEach((p, i) => {
-      const P = PANELS.get(p.id) || createPanel(p.id);
-      if(i) b.appendChild(splitter(i));
-      b.appendChild(P.el);                          // déplacer le nœud garde l'état de sa bibliothèque
-      P.el.style.flex = `${p.size} 1 0`;
-      P.el.querySelector('.mm-ph-t').textContent = _mmT('service.media_manager.panel_n', 'Panneau {n}').replace('{n}', i + 1);
-      const prev = P.el.querySelector('[data-mv="-1"]'), next = P.el.querySelector('[data-mv="1"]');
-      prev.textContent = dir === 'row' ? '◀' : '▲'; next.textContent = dir === 'row' ? '▶' : '▼';
-      prev.disabled = i === 0; next.disabled = i === n - 1;
-      prev.title = prev.ariaLabel = _mmT('service.media_manager.panel_prev', 'Déplacer avant');
-      next.title = next.ariaLabel = _mmT('service.media_manager.panel_next', 'Déplacer après');
-      P.el.querySelector('[data-close]').hidden = n === 1;
+  function build(n, ad){
+    if(MMLayout.isLeaf(n)) return (PANELS.get(n.id) || createPanel(n.id)).el;
+    const dir = n.dir === 'auto' ? ad : n.dir;
+    const c = document.createElement('div'); c.className = 'mm-node'; c.dataset.dir = dir;
+    n.kids.forEach((k, i) => { if(i) c.appendChild(splitter(n, i, dir)); const e = build(k, ad); e.style.flex = `${n.sizes[i]} 1 0`; c.appendChild(e); });
+    return c;
+  }
+  // Reconstruit la mosaïque. Les panneaux existants sont DÉPLACÉS (même nœud DOM, même
+  // bibliothèque : onglet, bin, recherche, sélection gardés) ; seuls ceux qui ont disparu de
+  // l'arbre sont détruits. Les positions de défilement sont reprises après le déplacement.
+  function render(){
+    const b = box(), order = MMLayout.ids(TREE), narrow = isNarrow(), ad = autoDir();
+    MODE = narrow + '|' + ad;
+    const keep = new Set(order), scrolls = [];
+    PANELS.forEach((P, id) => {
+      if(!keep.has(id)){ try{ P.ml.destroy(); }catch(_){} P.el.remove(); PANELS.delete(id); return; }
+      P.el.querySelectorAll('.ml-scroll, .ml-grid, .ml-bins').forEach(x => { if(x.scrollTop || x.scrollLeft) scrolls.push([x, x.scrollTop, x.scrollLeft]); });
     });
-    document.getElementById('mm-dir').value = LAYOUT.dir;
-    saveLayout(); fit();
+    const shown = narrow && order.length > 1 ? MMLayout.split('col', order.map(MMLayout.leaf)) : TREE;
+    b.classList.toggle('single', order.length === 1); b.classList.toggle('narrow', narrow);
+    const top = build(shown, narrow ? 'col' : ad);
+    top.style.flex = '1 1 0';                       // une racine-panneau garderait sa part d'avant
+    b.replaceChildren(top);
+    scrolls.forEach(([x, t, l]) => { x.scrollTop = t; x.scrollLeft = l; });
+    const full = order.length >= MMLayout.MAX;
+    order.forEach((id, i) => {
+      const P = PANELS.get(id);
+      P.el.querySelector('.mm-ph-t').textContent = L('panel_n', 'Panneau {n}').replace('{n}', i + 1);
+      P.el.querySelectorAll('[data-act^="split"]').forEach(x => { x.disabled = full; });
+    });
+    document.getElementById('mm-dir').value = MMLayout.detect(TREE);
+    save(); fit();
+  }
+  // Toute modification à la main : la racine 'auto' se fige d'abord dans le sens affiché.
+  function edit(fn){
+    if(!TREE) return;
+    closeMoveMenu(false);
+    const t = fn(MMLayout.freeze(TREE, autoDir()));
+    if(t){ TREE = t; render(); }
+  }
+  function addPanel(targetId, side){
+    if(MMLayout.ids(TREE).length >= MMLayout.MAX){ toast(L('panel_max', '6 panneaux au plus'), 'warning'); return; }
+    if(targetId == null){
+      const b = box(), w = Math.max(1, b.clientWidth), h = Math.max(1, b.clientHeight);
+      const g = MMLayout.largest(MMLayout.freeze(TREE, autoDir()), w, h, autoDir(), GAP); targetId = g.id; side = g.side;
+    }
+    edit(t => MMLayout.insert(t, targetId, MMLayout.nextId(t), side));
   }
   // Hauteur disponible : du haut des panneaux au bas de la fenêtre (la liste ne s'arrête plus au
-  // milieu de l'écran).
+  // milieu de l'écran) — au moins ce qu'exigent les minimums de la mosaïque (la page défile alors).
   function fit(){
-    const b = box(); if(!b || !b.offsetParent) return;
-    const h = Math.max(360, Math.floor(window.innerHeight - b.getBoundingClientRect().top - 16));
+    const b = box(); if(!b || !b.offsetParent || !TREE) return;
+    if(MODE !== isNarrow() + '|' + autoDir()){ render(); return; }
+    if(b.classList.contains('narrow')){ b.style.height = ''; return; }
+    const need = MMLayout.minExtent(TREE, 'h', MIN, GAP, autoDir()) + 30 * (MMLayout.ids(TREE).length > 1);
+    const h = Math.max(360, need, Math.floor(window.innerHeight - b.getBoundingClientRect().top - 16));
     if(b.style.height !== h + 'px') b.style.height = h + 'px';
-    const d = effDir(); if(b.dataset.dir !== d) renderLayout();
   }
   function reloadAll(){ PANELS.forEach(P => P.ml.reload()); }
 
@@ -246,18 +536,18 @@
     const root = document.getElementById('mm-embed'); if(!root) return;
     _applyI18n(root);
     await loadContext();
-    if(!LAYOUT){ LAYOUT = loadLayout(); renderLayout(); } else { fit(); reloadAll(); }
+    if(!TREE){
+      let raw = null; try{ raw = JSON.parse(localStorage.getItem(KEY) || 'null'); }catch(e){}
+      TREE = MMLayout.migrate(raw); initMoveMenu(); render();
+    } else { fit(); reloadAll(); }
   };
-  document.getElementById('mm-add-panel').onclick = () => {
-    if(!LAYOUT) return;
-    if(LAYOUT.panels.length >= 6){ toast(_mmT('service.media_manager.panel_max', '6 panneaux au plus'), 'warning'); return; }
-    const id = Math.max(0, ...LAYOUT.panels.map(p => p.id)) + 1;
-    const avg = LAYOUT.panels.reduce((s, p) => s + p.size, 0) / LAYOUT.panels.length;
-    LAYOUT.panels.push({id, size:avg}); renderLayout();
+  document.getElementById('mm-add-panel').onclick = () => { if(TREE) addPanel(null); };
+  document.getElementById('mm-dir').onchange = e => {
+    if(!TREE || e.target.value === 'custom') return;
+    const t = MMLayout.preset(e.target.value, MMLayout.ids(TREE)); if(t){ closeMoveMenu(false); TREE = t; render(); }
   };
-  document.getElementById('mm-dir').onchange = e => { if(LAYOUT){ LAYOUT.dir = e.target.value; renderLayout(); } };
-  window.addEventListener('resize', () => { if(LAYOUT) fit(); });
-  if(window.ResizeObserver) new ResizeObserver(() => { if(LAYOUT) fit(); }).observe(document.getElementById('mm-embed'));
+  window.addEventListener('resize', () => { if(TREE) fit(); });
+  if(window.ResizeObserver) new ResizeObserver(() => { if(TREE) fit(); }).observe(document.getElementById('mm-embed'));
   document.getElementById('mm-scan').onclick = async () => {
     const r = await fetch('/api/media/scan', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
     if(!r.ok){ const d = await r.json().catch(() => ({})); toast(d.error || ('HTTP ' + r.status), 'error'); return; }

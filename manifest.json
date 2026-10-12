@@ -3,7 +3,7 @@
   "label": "Gestionnaire de Médias",
   "nav_tab": "media_manager",
   "tab_template": "media_manager/settings_tab.html",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "order": 8,
   "settings_keys": {},
   "description": "Gestionnaire de médias : la base des médias en vue globale (tous les médias, où qu'ils soient), dans la bibliothèque commune — bins, recherche, fiche Infos ; envoyer vers un Player / des Images fixes, copier vers un nœud (copie vérifiée), transcoder, importer depuis un serveur réseau. Interface dans Médias → Gestionnaire de Médias.",
