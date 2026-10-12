@@ -12,7 +12,9 @@
      On DÉPLACE un panneau en glissant sa barre de titre sur un autre (bords = s'y accoler, centre =
      échanger), ou au clavier par son menu « Déplacer » ; séparateurs redimensionnables (souris,
      tactile, flèches). Écran étroit : repli en une colonne, l'arbre enregistré n'est pas touché.
-     Disposition retenue PAR POSTE (localStorage). Le tout occupe la hauteur disponible de la page.
+     Disposition courante retenue PAR POSTE (localStorage) ; des dispositions NOMMÉES s'enregistrent
+     côté serveur, par UTILISATEUR (« Mes dispositions », /api/media-manager/layouts) et se rappellent
+     en réutilisant les panneaux ouverts. Le tout occupe la hauteur disponible de la page.
      La logique d'arbre est PURE (bloc mm-layout-core) : tests/verif_media_manager_layout.py l'exécute.
      N'auto-charge PAS : l'appelant invoque window.mmLoad(). -->
 <style>
@@ -21,6 +23,8 @@
 .mm-tools .mm-lead { margin-right:auto; }
 /* Libellé « Disposition » COLLÉ à sa liste (2026-10-12 : la marge auto du texte d'intro s'appliquait aussi à lui). */
 .mm-tools .mm-field { display:inline-flex; gap:6px; align-items:center; }
+.mm-tools [hidden] { display:none !important; }
+.mm-tools input[type=text] { background:var(--bg-input); color:var(--text); border:1px solid var(--border-soft); border-radius:4px; padding:4px 7px; font:inherit; width:16em; max-width:60vw; }
 .mm-tools select { background:var(--bg-input); color:var(--text); border:1px solid var(--border-soft); border-radius:4px; padding:4px 7px; font:inherit; }
 .mm-panels { display:flex; flex-direction:column; min-height:360px; }
 .mm-panels > * { flex:1 1 0; }
@@ -77,6 +81,13 @@
       <option value="one_two" data-i18n="service.media_manager.panel_one_two">1 + 2 (un grand à gauche)</option>
       <option value="custom" disabled data-i18n="service.media_manager.panel_custom">Personnalisée</option>
     </select></span>
+    <button class="btn" type="button" id="mm-lay-save" data-i18n="service.media_manager.layout_save">Enregistrer…</button>
+    <button class="btn" type="button" id="mm-lay-del" disabled data-i18n="service.media_manager.layout_delete">Supprimer</button>
+    <form class="mm-field" id="mm-lay-form" hidden>
+      <input type="text" id="mm-lay-name" maxlength="60" autocomplete="off">
+      <button class="btn btn-blue" type="submit" data-i18n="service.media_manager.layout_save_ok">Enregistrer</button>
+      <button class="btn" type="button" id="mm-lay-cancel" data-i18n="service.media_manager.layout_cancel">Annuler</button>
+    </form>
     <button class="btn" type="button" id="mm-scan" data-i18n="service.media_manager.scan">Analyser les volumes</button>
     <a class="btn" href="/settings#media_registry" data-i18n="service.media_manager.integrity">Intégrité et réglages…</a>
   </div>
@@ -343,8 +354,30 @@
       }
       return leaf(1);
     }
+    // Rappel d'une disposition ENREGISTRÉE : ses panneaux, dans l'ordre d'affichage, prennent les
+    // ids des panneaux ouverts (`have`, dans leur ordre) — comme un préréglage, leur bibliothèque est
+    // gardée ; il en est créé si besoin, ceux en trop seront fermés. `map` : id enregistré → id
+    // affiché (pour rendre à chacun son état). null si l'enregistrement est inutilisable.
+    function recall(saved, have){
+      const t = saved && saved.v === 2 ? normalize(saved.tree) : null; if(!t) return null;
+      const order = ids(t), pool = (have || []).slice(0, order.length);
+      let nx = Math.max(0, ...(have || [])) + 1;
+      while(pool.length < order.length) pool.push(nx++);
+      const map = {}; order.forEach((id, i) => { map[id] = pool[i]; });
+      const walk = n => isLeaf(n) ? {id: map[n.id]} : {dir:n.dir, kids:n.kids.map(walk), sizes:n.sizes.slice()};
+      return {tree: normalize(walk(t)), map};
+    }
+    // Même disposition, aux ids près : même forme, mêmes proportions (à 1e-3) — pour savoir si
+    // l'arbre affiché est encore la disposition enregistrée rappelée, ou s'il a été retouché.
+    function same(a, b){
+      if(!a || !b || isLeaf(a) !== isLeaf(b)) return false;
+      if(isLeaf(a)) return true;
+      if(a.dir !== b.dir || a.kids.length !== b.kids.length) return false;
+      const ta = sum(a.sizes), tb = sum(b.sizes);
+      return a.kids.every((k, i) => Math.abs(a.sizes[i] / ta - b.sizes[i] / tb) < 1e-3 && same(k, b.kids[i]));
+    }
     return {MAX, isLeaf, leaf, split, ids, nextId, normalize, freeze, insert, remove, swap, move,
-            preset, detect, rects, largest, minExtent, resizePair, dropZone, migrate};
+            preset, detect, rects, largest, minExtent, resizePair, dropZone, migrate, recall, same};
   })();
   /* mm-layout-core:end */
 
@@ -353,11 +386,14 @@
   const MIN = {w:280, h:220}, GAP = 10, NARROW = 720, PANEL_MIME = 'application/x-bobi-mm-panel';
   const PANELS = new Map();            // id → {el, body, ml, drop}
   let TREE = null, MODE = '', DRAG_PID = null;
+  // Dispositions enregistrées de l'utilisateur (serveur) ; CUR = celle rappelée, tant que l'arbre
+  // affiché lui est identique (retenue avec l'arbre : la liste la remontre après un rechargement).
+  let SAVED = null, CUR = null;       // SAVED null = pas encore chargées
   const box = () => document.getElementById('mm-panels');
   const autoDir = () => box().clientWidth >= 1100 ? 'row' : 'col';
   // Étroit : sous ~720 px, ou quand la mosaïque ne tient pas en largeur avec ses minimums.
   const isNarrow = () => { const w = box().clientWidth; return w > 0 && (w < NARROW || w < MMLayout.minExtent(TREE, 'w', MIN, GAP, autoDir())); };
-  const save = () => { try{ localStorage.setItem(KEY, JSON.stringify({v:2, tree:TREE})); }catch(e){} };
+  const save = () => { try{ localStorage.setItem(KEY, JSON.stringify({v:2, tree:TREE, saved:CUR})); }catch(e){} };
   const L = (k, d) => _mmT('service.media_manager.' + k, d);
 
   function dragDone(){ DRAG_PID = null; PANELS.forEach(Q => { Q.drop.hidden = true; Q.el.classList.remove('mm-dragging'); }); }
@@ -465,12 +501,12 @@
       e.preventDefault(); s.setPointerCapture(e.pointerId); s.classList.add('on');
       const g = geom(), x0 = row ? e.clientX : e.clientY;
       s.onpointermove = ev => apply(g, (row ? ev.clientX : ev.clientY) - x0);
-      s.onpointerup = s.onpointercancel = () => { s.onpointermove = null; s.classList.remove('on'); save(); };
+      s.onpointerup = s.onpointercancel = () => { s.onpointermove = null; s.classList.remove('on'); syncLayoutSelect(); save(); };
     };
     s.onkeydown = e => {
       const k = e.key, d = row ? (k === 'ArrowLeft' ? -1 : k === 'ArrowRight' ? 1 : 0) : (k === 'ArrowUp' ? -1 : k === 'ArrowDown' ? 1 : 0);
       if(!d) return;
-      e.preventDefault(); const g = geom(); apply(g, d * 0.05 * (g.pa + g.pb)); save();
+      e.preventDefault(); const g = geom(); apply(g, d * 0.05 * (g.pa + g.pb)); syncLayoutSelect(); save();
     };
     return s;
   }
@@ -504,7 +540,7 @@
       P.el.querySelector('.mm-ph-t').textContent = L('panel_n', 'Panneau {n}').replace('{n}', i + 1);
       P.el.querySelectorAll('[data-act^="split"]').forEach(x => { x.disabled = full; });
     });
-    document.getElementById('mm-dir').value = MMLayout.detect(TREE);
+    syncLayoutSelect();
     save(); fit();
   }
   // Toute modification à la main : la racine 'auto' se fige d'abord dans le sens affiché.
@@ -534,20 +570,120 @@
   }
   function reloadAll(){ PANELS.forEach(P => P.ml.reload()); }
 
+  // ── Dispositions enregistrées (par utilisateur, côté serveur) ──────────────────────────────
+  // Chaque panneau y joint son état (onglet, bin, recherche, vue) si sa bibliothèque sait le
+  // donner et le reprendre (getState / setState) ; sinon seul l'arbre est enregistré.
+  const LAY_API = '/api/media-manager/layouts';
+  const layErr = code => ({name_required:L('layout_err_name', 'Nom requis (60 caractères au plus)'),
+    name_too_long:L('layout_err_name', 'Nom requis (60 caractères au plus)'),
+    limit:L('layout_err_limit', '30 dispositions au plus : supprimez-en une d\'abord'),
+    too_large:L('layout_err_invalid', 'Disposition invalide ou trop grande'), too_many_panels:L('layout_err_invalid', 'Disposition invalide ou trop grande'),
+    bad_layout:L('layout_err_invalid', 'Disposition invalide ou trop grande'),
+    not_found:L('layout_err_gone', 'Cette disposition n\'existe plus')})[code] || code;
+  async function layCall(method, url, body){
+    let r, d = {};
+    try{ r = await fetch(url, {method, headers:{'Content-Type':'application/json'}, body: body ? JSON.stringify(body) : undefined}); d = await r.json().catch(() => ({})); }
+    catch(e){ return {status:0, d:{error:String(e)}}; }
+    return {status:r.status, d};
+  }
+  function syncLayoutSelect(){
+    const sel = document.getElementById('mm-dir'); if(!sel || !TREE) return;
+    let grp = sel.querySelector('optgroup');
+    const list = SAVED || [];
+    if(list.length){
+      if(!grp){ grp = document.createElement('optgroup'); sel.appendChild(grp); }
+      grp.label = L('layouts_mine', 'Mes dispositions');
+      grp.replaceChildren(...list.map(x => { const o = document.createElement('option'); o.value = 'saved:' + x.id; o.textContent = x.name; return o; }));
+    } else if(grp) grp.remove();
+    let cur = CUR != null ? list.find(x => x.id === CUR) : null;
+    // Retouchée (ou supprimée d'un autre poste) : ce n'est plus elle — la liste le dit.
+    if(SAVED && cur !== null && !(cur && MMLayout.same(TREE, MMLayout.migrate(cur.layout)))){ CUR = null; cur = null; }
+    sel.value = cur ? 'saved:' + cur.id : MMLayout.detect(TREE);
+    document.getElementById('mm-lay-del').disabled = !cur;
+  }
+  async function loadSaved(){
+    const r = await layCall('GET', LAY_API);
+    if(r.status === 200){ SAVED = r.d.layouts || []; syncLayoutSelect(); save(); }
+  }
+  function recallSaved(id){
+    const x = (SAVED || []).find(y => y.id === id);
+    const r = x && MMLayout.recall(x.layout, MMLayout.ids(TREE));
+    if(!r){ toast(L('layout_err_gone', 'Cette disposition n\'existe plus'), 'warning'); syncLayoutSelect(); return; }
+    closeMoveMenu(false); CUR = id; TREE = r.tree; render();
+    const states = (x.layout && x.layout.panels) || {};
+    Object.keys(r.map).forEach(sid => { const P = PANELS.get(r.map[sid]), stt = states[sid];
+      if(P && stt && typeof P.ml.setState === 'function'){ try{ P.ml.setState(stt); }catch(_){} } });
+  }
+  function currentLayout(){
+    const panels = {};
+    PANELS.forEach((P, id) => { if(typeof P.ml.getState === 'function'){ try{ const v = P.ml.getState(); if(v && typeof v === 'object') panels[id] = v; }catch(_){} } });
+    return {v:2, tree:TREE, panels};
+  }
+  async function saveLayout(name, replace){
+    const r = await layCall('POST', LAY_API, {name, layout:currentLayout(), replace});
+    if(r.status === 409 && !replace){
+      // Même nom : confirmation dans la page (dialogue commun), jamais le dialogue natif du navigateur.
+      const okc = window.mxlConfirm ? await window.mxlConfirm({title:L('layout_replace_title', 'Remplacer la disposition'),
+        message:L('layout_replace_q', 'Une disposition « {n} » existe déjà. La remplacer par la disposition actuelle ?').replace('{n}', r.d.name || name),
+        confirmLabel:L('layout_replace', 'Remplacer'), cancelLabel:L('layout_cancel', 'Annuler')}) : false;
+      return okc ? saveLayout(name, true) : false;
+    }
+    if(r.status !== 200){ toast(layErr(r.d.error || ('HTTP ' + r.status)), 'error'); return false; }
+    SAVED = r.d.layouts || SAVED; CUR = r.d.id; syncLayoutSelect(); save();
+    toast(L('layout_saved', 'Disposition « {n} » enregistrée').replace('{n}', r.d.name), 'info');
+    return true;
+  }
+  async function deleteLayout(){
+    const x = (SAVED || []).find(y => y.id === CUR); if(!x) return;
+    const okc = window.mxlConfirm ? await window.mxlConfirm({danger:true, title:L('layout_delete_title', 'Supprimer la disposition'),
+      message:L('layout_delete_q', 'Supprimer la disposition enregistrée « {n} » ? Les panneaux affichés ne changent pas.').replace('{n}', x.name),
+      confirmLabel:L('layout_delete', 'Supprimer'), cancelLabel:L('layout_cancel', 'Annuler')}) : false;
+    if(!okc) return;
+    const r = await layCall('DELETE', LAY_API + '/' + x.id);
+    if(r.status !== 200 && r.status !== 404){ toast(layErr(r.d.error || ('HTTP ' + r.status)), 'error'); return; }
+    SAVED = r.d.layouts || (SAVED || []).filter(y => y.id !== x.id);
+    CUR = null; syncLayoutSelect(); save();
+    toast(L('layout_deleted', 'Disposition « {n} » supprimée').replace('{n}', x.name), 'info');
+  }
+  function initLayoutTools(){
+    const form = document.getElementById('mm-lay-form'), inp = document.getElementById('mm-lay-name');
+    const btn = document.getElementById('mm-lay-save');
+    const closeForm = () => { form.hidden = true; btn.hidden = false; btn.focus(); };
+    inp.placeholder = L('layout_name_ph', 'Nom de la disposition');
+    btn.title = L('layout_save_tip', 'Enregistrer la disposition actuelle sous un nom (elle vous suit d\'un poste à l\'autre)');
+    document.getElementById('mm-lay-del').title = L('layout_delete_tip', 'Supprimer la disposition enregistrée choisie');
+    btn.onclick = () => { if(!TREE) return; const x = (SAVED || []).find(y => y.id === CUR);
+      inp.value = x ? x.name : ''; btn.hidden = true; form.hidden = false; inp.focus(); inp.select(); };
+    document.getElementById('mm-lay-cancel').onclick = closeForm;
+    inp.addEventListener('keydown', e => { if(e.key === 'Escape'){ e.preventDefault(); closeForm(); } });
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const name = inp.value.trim().replace(/\s+/g, ' ');
+      if(!name || name.length > 60){ toast(layErr('name_required'), 'warning'); inp.focus(); return; }
+      if(await saveLayout(name, false)) closeForm();
+    };
+    document.getElementById('mm-lay-del').onclick = deleteLayout;
+  }
+
   window.mmLoad = async function(){
     const root = document.getElementById('mm-embed'); if(!root) return;
     _applyI18n(root);
     await loadContext();
     if(!TREE){
       let raw = null; try{ raw = JSON.parse(localStorage.getItem(KEY) || 'null'); }catch(e){}
-      TREE = MMLayout.migrate(raw); initMoveMenu(); render();
+      TREE = MMLayout.migrate(raw); CUR = (raw && raw.v === 2 && +raw.saved > 0) ? +raw.saved : null;
+      initMoveMenu(); render();
     } else { fit(); reloadAll(); }
+    loadSaved();
   };
   document.getElementById('mm-add-panel').onclick = () => { if(TREE) addPanel(null); };
   document.getElementById('mm-dir').onchange = e => {
-    if(!TREE || e.target.value === 'custom') return;
-    const t = MMLayout.preset(e.target.value, MMLayout.ids(TREE)); if(t){ closeMoveMenu(false); TREE = t; render(); }
+    const v = e.target.value;
+    if(!TREE || v === 'custom') return;
+    if(v.startsWith('saved:')){ recallSaved(+v.slice(6)); return; }
+    const t = MMLayout.preset(v, MMLayout.ids(TREE)); if(t){ closeMoveMenu(false); CUR = null; TREE = t; render(); }
   };
+  initLayoutTools();
   window.addEventListener('resize', () => { if(TREE) fit(); });
   if(window.ResizeObserver) new ResizeObserver(() => { if(TREE) fit(); }).observe(document.getElementById('mm-embed'));
   document.getElementById('mm-scan').onclick = async () => {

@@ -424,10 +424,120 @@ def _transfer(src_node, dest_node, rel):
     return ok
 
 
+# ─── Dispositions enregistrées (par UTILISATEUR) ─────────────────────────────
+# La disposition COURANTE de la mosaïque reste par poste (localStorage de la page) ; celles qu'on
+# NOMME et enregistre suivent l'utilisateur d'un poste à l'autre, donc vivent ici. Base principale,
+# table du service créée idempotente — comme `media_asset_cache` juste au-dessus : c'est une
+# préférence d'interface liée à un compte (`users.id`), rien qui concerne la base des médias.
+# Unicité du nom par `name_key` = casefold Python : NOCASE de SQLite ne plie que l'ASCII
+# (« RÉGIE » ≠ « régie » pour lui — vu au banc).
+# Le contenu vient du navigateur : il est REBÂTI champ par champ (jamais stocké tel quel) et borné.
+LAYOUT_MAX_PER_USER = 30
+LAYOUT_MAX_NAME = 60
+LAYOUT_MAX_PANELS = 6
+LAYOUT_MAX_DEPTH = 6           # 6 panneaux tiennent en 5 niveaux de découpe
+LAYOUT_MAX_BYTES = 16384       # la disposition rebâtie, sérialisée
+LAYOUT_MAX_PANEL_STATE = 2048  # état d'un panneau (onglet, bin, recherche…), sérialisé
+
+
+def _ensure_layout_table():
+    from app.database import get_db
+    with get_db() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS media_manager_layouts ("
+                   "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, "
+                   "name TEXT NOT NULL, name_key TEXT NOT NULL, layout_json TEXT NOT NULL, "
+                   "updated_at TEXT, UNIQUE(user_id, name_key))")
+        db.commit()
+
+
+def clean_layout_name(raw):
+    """Nom d'une disposition : texte d'une ligne, 1..60 caractères. ValueError sinon."""
+    if not isinstance(raw, str):
+        raise ValueError("name_required")
+    name = " ".join(raw.split())
+    if not name:
+        raise ValueError("name_required")
+    if len(name) > LAYOUT_MAX_NAME:
+        raise ValueError("name_too_long")
+    return name
+
+
+def clean_layout(raw):
+    """Disposition reçue → dict rebâti `{v:2, tree, panels}`. ValueError(code) si invalide.
+
+    Arbre : un panneau `{id}` (entier 1..999, unique) ou une découpe `{dir, kids, sizes}` —
+    `dir` ∈ row|col (`auto` à la racine seule), 2..6 enfants, tailles > 0 finies. 6 panneaux au
+    plus, profondeur bornée. `panels` (facultatif) : état de chaque panneau par id, objet JSON
+    opaque mais borné en taille — la page le rend à la bibliothèque si elle sait le reprendre."""
+    import math
+    if not isinstance(raw, dict):
+        raise ValueError("bad_layout")
+    seen = []
+
+    def walk(n, depth, root):
+        if depth > LAYOUT_MAX_DEPTH or not isinstance(n, dict):
+            raise ValueError("bad_layout")
+        if "kids" not in n:
+            pid = n.get("id")
+            if isinstance(pid, bool) or not isinstance(pid, int) or not 1 <= pid <= 999 or pid in seen:
+                raise ValueError("bad_layout")
+            seen.append(pid)
+            if len(seen) > LAYOUT_MAX_PANELS:
+                raise ValueError("too_many_panels")
+            return {"id": pid}
+        d, kids, sizes = n.get("dir"), n.get("kids"), n.get("sizes")
+        if d not in ("row", "col") and not (root and d == "auto"):
+            raise ValueError("bad_layout")
+        if not isinstance(kids, list) or not 2 <= len(kids) <= LAYOUT_MAX_PANELS:
+            raise ValueError("bad_layout")
+        if not isinstance(sizes, list) or len(sizes) != len(kids):
+            raise ValueError("bad_layout")
+        clean_sizes = []
+        for v in sizes:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 < v <= 1000:
+                raise ValueError("bad_layout")
+            clean_sizes.append(round(float(v), 4))
+        return {"dir": d, "kids": [walk(k, depth + 1, False) for k in kids], "sizes": clean_sizes}
+
+    tree = walk(raw.get("tree"), 0, True)
+    panels = {}
+    rp = raw.get("panels")
+    if rp is not None:
+        if not isinstance(rp, dict):
+            raise ValueError("bad_layout")
+        for k, st in rp.items():
+            if not (isinstance(k, str) and k.isdigit() and int(k) in seen) or not isinstance(st, dict):
+                raise ValueError("bad_layout")
+            if len(json.dumps(st)) > LAYOUT_MAX_PANEL_STATE:
+                raise ValueError("too_large")
+            panels[k] = st
+    out = {"v": 2, "tree": tree, "panels": panels}
+    if len(json.dumps(out)) > LAYOUT_MAX_BYTES:
+        raise ValueError("too_large")
+    return out
+
+
+def _layout_rows(user_id):
+    from app.database import get_db
+    _ensure_layout_table()
+    with get_db() as db:
+        rows = db.execute("SELECT id, name, layout_json, updated_at FROM media_manager_layouts "
+                          "WHERE user_id=?", (user_id,)).fetchall()
+    rows = sorted(rows, key=lambda r: (r["name"].casefold(), r["id"]))
+    out = []
+    for r in rows:
+        try:
+            lay = json.loads(r["layout_json"])
+        except Exception:
+            continue
+        out.append({"id": r["id"], "name": r["name"], "layout": lay, "updated_at": r["updated_at"]})
+    return out
+
+
 # ─── Routes ───────────────────────────────────────────────────────────────────
 def register_routes(bp):
     from flask import jsonify, render_template
-    from app.auth import require_perm
+    from app.auth import require_login, require_perm
     from app.database import db_get_nodes
 
     @bp.route("/medias/manager", methods=["GET"])
@@ -700,3 +810,69 @@ def register_routes(bp):
         db_add_alert("Transcodage externe soumis (%s/%s, %s) → transcodeur #%s"
                      % (g["name"], os.path.basename(rel), preset, vmid), "info" if sub_ok else "error", kind="advisory")
         return jsonify({"ok": sub_ok}), (200 if sub_ok else 502)
+
+
+    # ── Dispositions enregistrées : propres à l'utilisateur de la SESSION (jamais un paramètre) ──
+    # Préférence d'interface : `require_login` suffit (la page, elle, exige media.manage).
+    @bp.route("/api/media-manager/layouts", methods=["GET"])
+    @require_login
+    def mm_layouts_list():
+        from app.auth import current_user
+        return jsonify({"layouts": _layout_rows(current_user()["id"]),
+                        "max": LAYOUT_MAX_PER_USER})
+
+    @bp.route("/api/media-manager/layouts", methods=["POST"])
+    @require_login
+    def mm_layouts_save():
+        import datetime
+        from flask import request
+        from app.auth import current_user
+        from app.database import get_db
+        uid = current_user()["id"]
+        if (request.content_length or 0) > 4 * LAYOUT_MAX_BYTES:
+            return jsonify({"error": "too_large"}), 413
+        d = request.get_json(silent=True)
+        if not isinstance(d, dict):
+            return jsonify({"error": "bad_layout"}), 400
+        try:
+            name = clean_layout_name(d.get("name"))
+            lay = clean_layout(d.get("layout"))
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        now = datetime.datetime.now().isoformat(timespec="seconds")
+        _ensure_layout_table()
+        with get_db() as db:
+            old = db.execute("SELECT id FROM media_manager_layouts WHERE user_id=? AND name_key=?",
+                             (uid, name.casefold())).fetchone()
+            if old:
+                # Même nom : on ne remplace qu'à la demande EXPLICITE (la page a fait confirmer).
+                if d.get("replace") is not True:
+                    return jsonify({"error": "exists", "id": old["id"], "name": name}), 409
+                db.execute("UPDATE media_manager_layouts SET name=?, name_key=?, layout_json=?, updated_at=? "
+                           "WHERE id=?", (name, name.casefold(), json.dumps(lay), now, old["id"]))
+                lid = old["id"]
+            else:
+                n = db.execute("SELECT COUNT(*) FROM media_manager_layouts WHERE user_id=?",
+                               (uid,)).fetchone()[0]
+                if n >= LAYOUT_MAX_PER_USER:
+                    return jsonify({"error": "limit", "max": LAYOUT_MAX_PER_USER}), 400
+                lid = db.execute("INSERT INTO media_manager_layouts (user_id, name, name_key, layout_json, "
+                                 "updated_at) VALUES (?,?,?,?,?)",
+                                 (uid, name, name.casefold(), json.dumps(lay), now)).lastrowid
+            db.commit()
+        return jsonify({"ok": True, "id": lid, "name": name, "layouts": _layout_rows(uid)})
+
+    @bp.route("/api/media-manager/layouts/<int:lid>", methods=["DELETE"])
+    @require_login
+    def mm_layouts_delete(lid):
+        from app.auth import current_user
+        from app.database import get_db
+        uid = current_user()["id"]
+        _ensure_layout_table()
+        with get_db() as db:
+            # Filtré par utilisateur : l'id d'un autre compte répond comme un id inconnu.
+            n = db.execute("DELETE FROM media_manager_layouts WHERE id=? AND user_id=?", (lid, uid)).rowcount
+            db.commit()
+        if not n:
+            return jsonify({"error": "not_found"}), 404
+        return jsonify({"ok": True, "layouts": _layout_rows(uid)})
