@@ -537,8 +537,11 @@ def _layout_rows(user_id):
 # ─── Routes ───────────────────────────────────────────────────────────────────
 def register_routes(bp):
     from flask import jsonify, render_template
-    from app.auth import require_login, require_perm
+    from app.auth import require_login, require_perm, require_global_access
     from app.database import db_get_nodes
+    # PORTÉE (2026-10-12) : la page et la bibliothèque qu'elle monte (/api/media/*, filtrée par
+    # projets) restent ouvertes à `media.manage` ; les routes ci-dessous travaillent par (nœud,
+    # chemin) sur des volumes ENTIERS, sans notion de projet — réservées à l'accès global.
 
     @bp.route("/medias/manager", methods=["GET"])
     @require_perm("media.manage")
@@ -547,6 +550,7 @@ def register_routes(bp):
 
     @bp.route("/api/media-manager/assets", methods=["GET"])
     @require_perm("media.manage")
+    @require_global_access
     def media_manager_assets():
         nodes = [{"id": n["id"], "name": n["name"]}
                  for n in db_get_nodes() if n.get("host")]
@@ -556,6 +560,7 @@ def register_routes(bp):
 
     @bp.route("/api/media-manager/reindex", methods=["POST"])
     @require_perm("media.manage")
+    @require_global_access
     def media_reindex():
         from app.database import get_db
         _ensure_tables()
@@ -567,6 +572,7 @@ def register_routes(bp):
 
     @bp.route("/api/media-manager/transfer", methods=["POST"])
     @require_perm("media.manage")
+    @require_global_access
     def media_transfer():
         from flask import request
         d = request.json or {}
@@ -593,6 +599,7 @@ def register_routes(bp):
 
     @bp.route("/api/media-manager/rename", methods=["POST"])
     @require_perm("media.manage")
+    @require_global_access
     def media_rename():
         from flask import request
         d = request.json or {}
@@ -620,6 +627,7 @@ def register_routes(bp):
 
     @bp.route("/api/media-manager/props", methods=["GET"])
     @require_perm("media.manage")
+    @require_global_access
     def media_props():
         from flask import request
         from app.host_ops import ssh_run
@@ -662,6 +670,7 @@ def register_routes(bp):
 
     @bp.route("/api/media-manager/external", methods=["GET"])
     @require_perm("media.manage")
+    @require_global_access
     def ext_user_list():
         from app.auth import current_user
         from flask import request
@@ -676,6 +685,7 @@ def register_routes(bp):
 
     @bp.route("/api/media-manager/external/<int:sid>/list", methods=["GET"])
     @require_perm("media.manage")
+    @require_global_access
     def ext_user_browse(sid):
         from app.auth import current_user
         from flask import request
@@ -696,6 +706,7 @@ def register_routes(bp):
 
     @bp.route("/api/media-manager/external/<int:sid>/transfer", methods=["POST"])
     @require_perm("media.manage")
+    @require_global_access
     def ext_user_transfer(sid):
         """Copie un fichier d'un dossier réseau vers le volume local d'un nœud — exécutée SUR le
         nœud, où le partage est monté : rien ne transite par l'orchestrateur."""
@@ -744,6 +755,7 @@ def register_routes(bp):
 
     @bp.route("/api/media-manager/transcode", methods=["POST"])
     @require_perm("media.manage")
+    @require_global_access
     def media_transcode():
         import requests
         from flask import request
@@ -772,6 +784,7 @@ def register_routes(bp):
     # nœud qui cloisonne, pas cette route.
     @bp.route("/api/media-manager/transcode-external", methods=["POST"])
     @require_perm("media.manage")
+    @require_global_access
     def media_transcode_external():
         import requests
         from flask import request
