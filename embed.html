@@ -161,7 +161,7 @@
       vmid:null, toast, view:'table', selectable:true, dateColumn:true, actions:[], fill:true,
       hint:_mmT('service.media_manager.hint2','Clic : sélectionner (Ctrl : ajouter, Maj : plage, Ctrl+A : tout). Clic droit : actions. Glisser des médias sur un bin, ou dans un autre panneau qui affiche un bin : les y ranger.'),
       extraTabs:[{id:'playlists', label:_mmT('service.media_manager.tab_playlists','Playlists'), rows: async () => {
-        try{ const d = await (await fetch('/api/media-manager/assets')).json();
+        try{ const d = await (await fetch('/api/media-manager/playlists')).json();
           return (d.playlists || []).map(p => ({path:(p.node || '') + ' : ' + p.path, name:p.name + ' (' + (p.node || '') + ')', size:p.size})); }
         catch(e){ return []; } }}],
       bulk:[
