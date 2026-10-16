@@ -147,5 +147,7 @@
   "service.media_manager.layout_err_name": "Nom requis (60 caractères au plus)",
   "service.media_manager.layout_err_limit": "30 dispositions au plus : supprimez-en une d'abord",
   "service.media_manager.layout_err_invalid": "Disposition invalide ou trop grande",
-  "service.media_manager.layout_err_gone": "Cette disposition n'existe plus"
+  "service.media_manager.layout_err_gone": "Cette disposition n'existe plus",
+  "service.media_manager.send_version": "Charger une version",
+  "service.media_manager.version_original": "original"
 }

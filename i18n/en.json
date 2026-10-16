@@ -147,5 +147,7 @@
   "service.media_manager.layout_err_name": "Name required (60 characters max)",
   "service.media_manager.layout_err_limit": "30 layouts max: delete one first",
   "service.media_manager.layout_err_invalid": "Invalid or oversized layout",
-  "service.media_manager.layout_err_gone": "This layout no longer exists"
+  "service.media_manager.layout_err_gone": "This layout no longer exists",
+  "service.media_manager.send_version": "Load a version",
+  "service.media_manager.version_original": "original"
 }

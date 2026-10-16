@@ -113,8 +113,8 @@
   const actLabel = a => ({load:_mmT('service.media_manager.send_load','charger'), playlist:_mmT('service.media_manager.send_playlist','+ playlist'),
                           show:_mmT('service.media_manager.send_show','afficher')})[a] || a;
 
-  async function send(ML, ids, t, action, params){
-    const r = await ML.regCall('POST', '/api/media/send', {vmid:t.vmid, action, asset_ids:ids, params});
+  async function send(ML, ids, t, action, params, version){
+    const r = await ML.regCall('POST', '/api/media/send', {vmid:t.vmid, action, asset_ids:ids, params, ...(version ? {version} : {})});
     if(!r) return;
     const miss = (r.missing || []).length ? ' — ' + _mmT('service.media_manager.send_missing','sans copie accessible : {n}').replace('{n}', r.missing.slice(0, 3).join(', ')) : '';
     toast(_mmT('service.media_manager.send_done','Envoyé ({n})').replace('{n}', r.sent) + miss, miss ? 'warning' : 'info');
@@ -176,7 +176,14 @@
           ...CTX.nodes.map(n => ({label:'→ ' + n.name, run:() => ref.ml.importExt(r.ext, null, n.id)}))];
         if(!r.asset) return [];
         const ids = [r.asset.id];
-        return [{header:_mmT('service.media_manager.send_to','Envoyer vers')}, ...sendItems(ref.ml, ids),
+        // Un média à plusieurs VERSIONS : « Envoyer vers » charge sa version par défaut ; une
+        // version précise se charge par « Charger une version ».
+        const vers = (r.asset.versions || []).filter(v => v !== r.asset.default_version);
+        const verItems = vers.length ? [{header:_mmT('service.media_manager.send_version','Charger une version')},
+          ...players().filter(t => t.actions.includes('load')).flatMap(t => vers.map(v => ({
+            label:'→ ' + (t.hostname || '#' + t.vmid) + ' : ' + (v === 'original' ? _mmT('service.media_manager.version_original','original') : v),
+            run:() => send(ref.ml, ids, t, 'load', null, v)})))] : [];
+        return [{header:_mmT('service.media_manager.send_to','Envoyer vers')}, ...sendItems(ref.ml, ids), ...(verItems.length > 1 ? verItems : []),
           {header:_mmT('service.media_manager.copy_to','Copier vers')}, ...copyItems(ref.ml, ids),
           {header:_mmT('service.media_manager.transcode','Transcoder')}, ...transcodeItems(ref.ml, ids),
           {header:''}, {label:_mmT('service.media_manager.delete','Supprimer…'), danger:true, run:() => delAll(ref.ml, [r])}];
