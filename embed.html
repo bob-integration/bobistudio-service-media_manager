@@ -39,8 +39,13 @@
 .mm-ph-t { margin-right:auto; font-weight:600; letter-spacing:0.3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
 .mm-ph .btn { font-size:0.95em; padding:1px 7px; min-height:0; margin:0; cursor:pointer; }
 .mm-ph .btn:disabled { opacity:0.35; cursor:default; }
-.mm-panels.single .mm-ph { display:none; }
-.mm-panels:not(.single) .mm-pbody > .ml { border-top-left-radius:0; border-top-right-radius:0; }
+/* Un seul panneau : la barre ne garde que le réglage du double-clic (rien à déplacer ni fermer). */
+.mm-panels.single .mm-ph { cursor:default; }
+.mm-panels.single .mm-ph > :not(.mm-dbl) { display:none; }
+.mm-panels.single .mm-dbl { margin-left:auto; }
+.mm-dbl { display:inline-flex; align-items:center; gap:4px; min-width:0; cursor:default; }
+.mm-dbl .ctl-select { max-width:220px; }
+.mm-pbody > .ml { border-top-left-radius:0; border-top-right-radius:0; }
 .mm-pbody { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
 .mm-pbody > .ml { flex:1 1 auto; }
 .mm-panel.mm-dragging { opacity:0.55; }
@@ -155,10 +160,19 @@
     : [{header:_mmT('service.media_manager.ctx_transcode_none','Aucun transcodeur démarré')}];
   const idsOf = rs => rs.filter(r => r.asset).map(r => r.asset.id);
 
-  function mountLib(host){
+  function mountLib(host, P){
     const ref = {ml:null};
     ref.ml = window.MediaLibrary.mount(host, {
       vmid:null, toast, view:'table', selectable:true, dateColumn:true, actions:[], fill:true,
+      // Double-clic : la fiche Infos (null), ou l'envoi choisi dans la barre du panneau.
+      primary: () => {
+        const d = P && P.dbl; if(!d) return null;
+        const t = dblTarget(d), name = t ? (t.hostname || '#' + t.vmid) : (d.name || '#' + d.vmid);
+        return {label: name + ' : ' + actLabel(d.a), run: r => {
+          if(!t){ toast(L('dbl_gone_toast', 'Double-clic : {n} n\'est pas démarré — fiche Infos').replace('{n}', name), 'warning'); return false; }
+          send(ref.ml, [r.asset.id], t, d.a);
+        }};
+      },
       hint:_mmT('service.media_manager.hint2','Clic : sélectionner (Ctrl : ajouter, Maj : plage, Ctrl+A : tout). Clic droit : actions. Glisser des médias sur un bin, ou dans un autre panneau qui affiche un bin : les y ranger.'),
       extraTabs:[{id:'playlists', label:_mmT('service.media_manager.tab_playlists','Playlists'), rows: async () => {
         try{ const d = await (await fetch('/api/media-manager/playlists')).json();
@@ -190,6 +204,53 @@
       },
     });
     return ref.ml;
+  }
+
+  // ── Double-clic d'un panneau (2026-10-20) ─────────────────────────────────────────────────
+  // Par panneau : la fiche Infos (défaut), ou un envoi d'« Envoyer vers » vers un conteneur précis —
+  // même chemin (send), donc même rapatriement et même version par défaut. Le choix vise l'IDENTITÉ
+  // d'instance du conteneur (uuid, survit au recreate) ; le vmid, handle jetable, ne sert que si le
+  // conteneur n'a pas d'uuid. Retenu par poste (localStorage, par panneau) et dans les dispositions
+  // enregistrées (état du panneau, clé `dbl`). Une cible arrêtée reste affichée « (absent) » et le
+  // double-clic retombe sur la fiche Infos en le disant — jamais d'envoi silencieusement perdu.
+  /* mm-dbl-core:begin — extrait et exécuté par tests/verif_media_manager_dblclick.py */
+  const DBL_ACTS = ['load', 'playlist', 'show'];
+  function dblClean(d){
+    if(!d || typeof d !== 'object' || !DBL_ACTS.includes(d.a)) return null;
+    const out = {a:d.a};
+    if(typeof d.uuid === 'string' && d.uuid && d.uuid.length <= 64) out.uuid = d.uuid;
+    if(Number.isInteger(d.vmid) && d.vmid > 0) out.vmid = d.vmid;
+    if(typeof d.name === 'string' && d.name) out.name = d.name.slice(0, 80);
+    return out.uuid || out.vmid ? out : null;
+  }
+  const dblTarget = d => (d && players().find(t => t.actions.includes(d.a) && (d.uuid ? t.uuid === d.uuid : t.vmid === d.vmid))) || null;
+  function dblOptions(P){
+    const opts = [{value:'info', label:L('dbl_info', 'Fiche Infos'), d:null}];
+    players().forEach(t => t.actions.forEach(a => opts.push({value:'t' + opts.length, label:(t.hostname || '#' + t.vmid) + ' : ' + actLabel(a),
+      d:{a, ...(t.uuid ? {uuid:t.uuid} : {}), vmid:t.vmid, ...(t.hostname ? {name:t.hostname} : {})}})));
+    let cur = 'info';
+    if(P.dbl){
+      const t = dblTarget(P.dbl), o = t && opts.find(x => x.d && x.d.a === P.dbl.a && x.d.vmid === t.vmid);
+      if(o) cur = o.value;
+      else { opts.push({value:'gone', label:(P.dbl.name || '#' + P.dbl.vmid) + ' : ' + actLabel(P.dbl.a) + ' ' + L('dbl_gone', '(absent)'), d:P.dbl}); cur = 'gone'; }
+    }
+    return {opts, cur};
+  }
+  /* mm-dbl-core:end */
+  const DBL_KEY = 'mm.dbl';
+  const dblLoad = id => { try{ return dblClean((JSON.parse(localStorage.getItem(DBL_KEY) || '{}') || {})[id]); }catch(e){ return null; } };
+  const dblStore = () => { try{ const m = {}; PANELS.forEach((P, id) => { if(P.dbl) m[id] = P.dbl; }); localStorage.setItem(DBL_KEY, JSON.stringify(m)); }catch(e){} };
+  // Contrôle du catalogue (BobiControls 'select'), reconstruit seulement si la liste ou le choix change.
+  function paintDbl(P){
+    if(!P.dblEl || !window.BobiControls) return;
+    const {opts, cur} = dblOptions(P);
+    const sig = opts.map(o => o.value + '=' + o.label).join('|') + '#' + cur;
+    if(P.dblSig === sig) return;
+    P.dblSig = sig;
+    if(P.dblCtl){ try{ P.dblCtl.destroy(); }catch(_){} }
+    P.dblCtl = window.BobiControls.create('select', P.dblEl, {label:L('dbl_label', 'Double-clic'),
+      options:opts.map(o => ({value:o.value, label:o.label})), value:cur});
+    P.dblCtl.on('change', v => { const o = opts.find(x => x.value === v); P.dbl = o ? o.d : null; dblStore(); paintDbl(P); });
   }
 
   // ── Panneaux : logique d'ARBRE, pure (aucun DOM) ─────────────────────────────────────────
@@ -411,9 +472,13 @@
     el.innerHTML = `<div class="mm-ph" draggable="true" title="${esc(L('panel_drag_hint', 'Glisser la barre sur un autre panneau pour le déplacer'))}">
         <span class="mm-grip" aria-hidden="true">⠿</span><span class="mm-ph-t"></span>
         ${b('split-row', '↔', 'panel_split_row', 'Découper ↔ (panneau à côté)')}${b('split-col', '↕', 'panel_split_col', 'Découper ↕ (panneau dessous)')}
+        <span class="mm-dbl ctl-dense" draggable="false" title="${esc(L('dbl_tip', 'Ce que fait un double-clic sur un média de ce panneau'))}"></span>
         ${b('move', '✥', 'panel_move', 'Déplacer…')}${b('close', '×', 'panel_close', 'Fermer le panneau')}</div>
       <div class="mm-pbody"></div><div class="mm-drop" hidden></div>`;
-    const P = {el, body:el.querySelector('.mm-pbody'), drop:el.querySelector('.mm-drop'), ml:null};
+    const P = {el, body:el.querySelector('.mm-pbody'), drop:el.querySelector('.mm-drop'), ml:null,
+               dblEl:el.querySelector('.mm-dbl'), dbl:dblLoad(id), dblCtl:null, dblSig:''};
+    // La liste est dans la barre, qui se glisse : un geste commencé sur elle n'est pas un glisser.
+    P.dblEl.addEventListener('dragstart', e => { e.preventDefault(); e.stopPropagation(); });
     const ph = el.querySelector('.mm-ph');
     ph.onclick = e => {
       const btn = e.target.closest('button[data-act]'); if(!btn) return;
@@ -452,7 +517,7 @@
       if(src !== id) edit(t => MMLayout.move(t, src, id, z));
     });
     PANELS.set(id, P);
-    P.ml = mountLib(P.body);
+    P.ml = mountLib(P.body, P);
     return P;
   }
 
@@ -546,7 +611,9 @@
       const P = PANELS.get(id);
       P.el.querySelector('.mm-ph-t').textContent = L('panel_n', 'Panneau {n}').replace('{n}', i + 1);
       P.el.querySelectorAll('[data-act^="split"]').forEach(x => { x.disabled = full; });
+      paintDbl(P);
     });
+    dblStore();
     syncLayoutSelect();
     save(); fit();
   }
@@ -619,11 +686,14 @@
     closeMoveMenu(false); CUR = id; TREE = r.tree; render();
     const states = (x.layout && x.layout.panels) || {};
     Object.keys(r.map).forEach(sid => { const P = PANELS.get(r.map[sid]), stt = states[sid];
+      if(P && stt){ P.dbl = dblClean(stt.dbl); paintDbl(P); }
       if(P && stt && typeof P.ml.setState === 'function'){ try{ P.ml.setState(stt); }catch(_){} } });
+    dblStore();
   }
   function currentLayout(){
     const panels = {};
-    PANELS.forEach((P, id) => { if(typeof P.ml.getState === 'function'){ try{ const v = P.ml.getState(); if(v && typeof v === 'object') panels[id] = v; }catch(_){} } });
+    PANELS.forEach((P, id) => { if(typeof P.ml.getState === 'function'){ try{ const v = P.ml.getState(); if(v && typeof v === 'object') panels[id] = v; }catch(_){} }
+      if(P.dbl) panels[id] = {...(panels[id] || {}), dbl:P.dbl}; });
     return {v:2, tree:TREE, panels};
   }
   async function saveLayout(name, replace){
@@ -680,7 +750,7 @@
       let raw = null; try{ raw = JSON.parse(localStorage.getItem(KEY) || 'null'); }catch(e){}
       TREE = MMLayout.migrate(raw); CUR = (raw && raw.v === 2 && +raw.saved > 0) ? +raw.saved : null;
       initMoveMenu(); render();
-    } else { fit(); reloadAll(); }
+    } else { fit(); reloadAll(); PANELS.forEach(paintDbl); }
     loadSaved();
   };
   document.getElementById('mm-add-panel').onclick = () => { if(TREE) addPanel(null); };

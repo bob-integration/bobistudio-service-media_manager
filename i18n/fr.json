@@ -149,5 +149,10 @@
   "service.media_manager.layout_err_invalid": "Disposition invalide ou trop grande",
   "service.media_manager.layout_err_gone": "Cette disposition n'existe plus",
   "service.media_manager.send_version": "Charger une version",
-  "service.media_manager.version_original": "original"
+  "service.media_manager.version_original": "original",
+  "service.media_manager.dbl_label": "Double-clic",
+  "service.media_manager.dbl_info": "Fiche Infos",
+  "service.media_manager.dbl_gone": "(absent)",
+  "service.media_manager.dbl_gone_toast": "Double-clic : {n} n'est pas démarré — fiche Infos",
+  "service.media_manager.dbl_tip": "Ce que fait un double-clic sur un média de ce panneau"
 }

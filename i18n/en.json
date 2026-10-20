@@ -149,5 +149,10 @@
   "service.media_manager.layout_err_invalid": "Invalid or oversized layout",
   "service.media_manager.layout_err_gone": "This layout no longer exists",
   "service.media_manager.send_version": "Load a version",
-  "service.media_manager.version_original": "original"
+  "service.media_manager.version_original": "original",
+  "service.media_manager.dbl_label": "Double-click",
+  "service.media_manager.dbl_info": "Info sheet",
+  "service.media_manager.dbl_gone": "(absent)",
+  "service.media_manager.dbl_gone_toast": "Double-click: {n} is not running — info sheet",
+  "service.media_manager.dbl_tip": "What a double-click on a media item in this panel does"
 }
