@@ -154,5 +154,9 @@
   "service.media_manager.dbl_info": "Info sheet",
   "service.media_manager.dbl_gone": "(absent)",
   "service.media_manager.dbl_gone_toast": "Double-click: {n} is not running — info sheet",
-  "service.media_manager.dbl_tip": "What a double-click on a media item in this panel does"
+  "service.media_manager.dbl_tip": "What a double-click on a media item in this panel does",
+  "service.media_manager.transcode_dlg": "Transcode…",
+  "service.media_manager.transcode_bin": "Transcode all contents…",
+  "service.media_manager.transcode_bin_title": "Transcode the contents of “{b}” ({n})",
+  "service.media_manager.bin_empty_tc": "This bin has no media."
 }

@@ -154,5 +154,9 @@
   "service.media_manager.dbl_info": "Fiche Infos",
   "service.media_manager.dbl_gone": "(absent)",
   "service.media_manager.dbl_gone_toast": "Double-clic : {n} n'est pas démarré — fiche Infos",
-  "service.media_manager.dbl_tip": "Ce que fait un double-clic sur un média de ce panneau"
+  "service.media_manager.dbl_tip": "Ce que fait un double-clic sur un média de ce panneau",
+  "service.media_manager.transcode_dlg": "Transcoder…",
+  "service.media_manager.transcode_bin": "Transcoder tout le contenu…",
+  "service.media_manager.transcode_bin_title": "Transcoder le contenu de « {b} » ({n})",
+  "service.media_manager.bin_empty_tc": "Ce bin ne contient aucun média."
 }
