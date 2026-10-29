@@ -155,16 +155,19 @@
   const copyItems = (ML, ids) => CTX.nodes.map(n => ({label:'→ ' + n.name, run:() => copyTo(ML, ids, n)}));
   // Transcoder : la fenêtre commune (static/js/transcode_dialog.js) — réglages, dossier de sortie, aperçu
   // des noms ; un job de la ferme par média, dont la sortie devient une VERSION du média.
-  const transcodeOpen = (rows, title) => {
+  // Bin proposé d'office : celui qu'affiche le panneau (un bin manuel ; « Tous les médias » : aucun).
+  const transcodeOpen = (ML, rows, title) => {
     const srcs = rows.filter(r => r.asset).map(r => ({kind:'asset', asset_id:r.asset.id, label:r.asset.name || r.name}));
     if(!window.TranscodeDialog) return toast('transcode_dialog.js', 'error');
-    window.TranscodeDialog.open({sources:srcs, title, browse: srcs.length ? {asset_id:srcs[0].asset_id} : null});
+    const cur = ML && ML.getState ? (ML.getState() || {}).bin : null;
+    window.TranscodeDialog.open({sources:srcs, title, binId: typeof cur === 'number' ? cur : null,
+      browse: srcs.length ? {asset_id:srcs[0].asset_id} : null});
   };
   const transcodeBin = async b => {
     let srcs;
     try{ srcs = await window.TranscodeDialog.binSources(b.id, b.children); }catch(e){ return toast(e.message, 'error'); }
     if(!srcs.length) return toast(_mmT('service.media_manager.bin_empty_tc','Ce bin ne contient aucun média.'), 'warning');
-    window.TranscodeDialog.open({sources:srcs, browse:{asset_id:srcs[0].asset_id},
+    window.TranscodeDialog.open({sources:srcs, browse:{asset_id:srcs[0].asset_id}, binId:b.id,
       title:_mmT('service.media_manager.transcode_bin_title','Transcoder le contenu de « {b} » ({n})').replace('{b}', b.name).replace('{n}', srcs.length)});
   };
   const idsOf = rs => rs.filter(r => r.asset).map(r => r.asset.id);
@@ -190,7 +193,7 @@
       bulk:[
         {label:_mmT('service.media_manager.send_to','Envoyer vers'), items: rs => sendItems(ref.ml, idsOf(rs))},
         {label:_mmT('service.media_manager.copy_to','Copier vers'), items: rs => copyItems(ref.ml, idsOf(rs))},
-        {label:_mmT('service.media_manager.transcode_dlg','Transcoder…'), run: rs => transcodeOpen(rs)},
+        {label:_mmT('service.media_manager.transcode_dlg','Transcoder…'), run: rs => transcodeOpen(ref.ml, rs)},
         {label:_mmT('service.media_manager.delete','Supprimer…'), run: rs => delAll(ref.ml, rs)},
       ],
       // Clic droit sur un bin : transcoder tout son contenu (sous-bins compris si la case est cochée).
@@ -210,7 +213,7 @@
             run:() => send(ref.ml, ids, t, 'load', null, v)})))] : [];
         return [{header:_mmT('service.media_manager.send_to','Envoyer vers')}, ...sendItems(ref.ml, ids), ...(verItems.length > 1 ? verItems : []),
           {header:_mmT('service.media_manager.copy_to','Copier vers')}, ...copyItems(ref.ml, ids),
-          {header:''}, {label:_mmT('service.media_manager.transcode_dlg','Transcoder…'), run:() => transcodeOpen([r])},
+          {header:''}, {label:_mmT('service.media_manager.transcode_dlg','Transcoder…'), run:() => transcodeOpen(ref.ml, [r])},
           {header:''}, {label:_mmT('service.media_manager.delete','Supprimer…'), danger:true, run:() => delAll(ref.ml, [r])}];
       },
     });
