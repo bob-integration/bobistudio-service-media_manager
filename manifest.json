@@ -1,6 +1,7 @@
 {
   "id": "media_manager",
   "label": "Gestionnaire de Médias",
+  "help": {"category": "media"},
   "nav_tab": "media_manager",
   "tab_template": "media_manager/settings_tab.html",
   "version": "0.6.1",
